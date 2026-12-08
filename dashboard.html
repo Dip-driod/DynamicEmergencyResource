@@ -77,10 +77,27 @@
         </div>
         <form id="settingsForm">
           <div class="form-grid">
-            <label id="scenarioSetting" hidden>Scenario<select id="scenario"></select></label>
+            <label id="manualScenarioSetting">Manual demonstration preset<select id="manualScenario"></select></label>
+            <label id="scenarioSetting" hidden>Seeded benchmark scenario<select id="scenario"></select></label>
             <label>Allocation strategy<select id="strategy"></select></label>
             <label>Ambulance speed (km/h)<input id="averageSpeed" type="number" min="5" max="120" step="any" required></label>
             <label>Switching penalty<input id="switchingPenalty" type="number" min="0" max="1000" step="any" required></label>
+          </div>
+          <div id="manualScenarioInfo" class="scenario-copy">
+            <p class="scenario-note">Manual demonstration preset · not a seeded benchmark</p>
+            <p id="manualScenarioDescription"></p>
+            <p id="manualScenarioInstructions"></p>
+            <dl id="manualIncidentStats" class="incident-priority-grid" aria-label="Reported incident counts">
+              <div><dt>Reported</dt><dd id="reportedIncidentCount">0</dd></div>
+              <div><dt>Critical</dt><dd id="criticalIncidentCount">0</dd></div>
+              <div><dt>High</dt><dd id="highIncidentCount">0</dd></div>
+              <div><dt>Medium</dt><dd id="mediumIncidentCount">0</dd></div>
+              <div><dt>Low</dt><dd id="lowIncidentCount">0</dd></div>
+            </dl>
+          </div>
+          <div id="automaticScenarioInfo" class="scenario-copy" hidden>
+            <p id="automaticScenarioDescription"></p>
+            <p id="automaticScenarioMetrics"></p>
           </div>
           <button id="resetSimulationBtn" type="submit">Reset and apply settings</button>
         </form>

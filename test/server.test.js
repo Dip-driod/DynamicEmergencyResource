@@ -49,6 +49,8 @@ test('HTTP controls publish the engine state and pause the clock', async t => {
   assert.equal(state.clock, 0);
   assert.equal(state.strategy, 'fcfs');
   assert.equal(state.resources.length, 2);
+  assert.equal(state.scenarioInfo.generatedIncidents, 28);
+  assert.equal(state.scenarioInfo.fleetSize, 2);
   assert.equal(state.averageSpeed, 45);
   assert.equal(state.switchingPenalty, 3);
   assert.deepEqual(state.incidents, []);
@@ -110,6 +112,7 @@ test('a manual run stays empty as time advances, and automatic runs only accept 
   assert.ok(state.resources.every(resource => resource.status === 'AVAILABLE'));
   assert.equal(state.resources.length, 3);
   assert.deepEqual(state.incidents, []);
+  assert.equal(state.scenarioInfo, null);
   await post(base, 'speed', { speed: 30 });
   await post(base, 'start');
   state = await waitForState(base, snapshot => snapshot.clock >= 6);
@@ -123,6 +126,8 @@ test('a manual run stays empty as time advances, and automatic runs only accept 
     .then(response => response.json());
   assert.equal(state.simulationMode, 'automatic');
   assert.deepEqual(state.incidents, []);
+  assert.equal(state.scenarioInfo.generatedIncidents, 10);
+  assert.equal(state.scenarioInfo.fleetSize, 3);
   assert.equal((await post(base, 'incident', report)).status, 400);
   assert.equal((await post(base, 'availability', { resourceId: 'AMB-101', available: false })).status, 400);
   assert.equal((await post(base, 'guided')).status, 400);
@@ -135,6 +140,48 @@ test('a manual run stays empty as time advances, and automatic runs only accept 
   assert.equal(state.scenario, null);
   assert.deepEqual(state.incidents, []);
   assert.ok(state.resources.every(resource => resource.status === 'AVAILABLE'));
+});
+
+test('manual presets reset the fleet without preloading incidents', async t => {
+  const base = await startServer(t);
+  const presets = [
+    ['custom', 3],
+    ['normal', 3],
+    ['critical', 3],
+    ['breakdown', 3],
+    ['high', 2]
+  ];
+
+  for (const [manualScenario, fleetSize] of presets) {
+    const response = await post(base, 'reset', { simulationMode: 'manual', manualScenario });
+    assert.equal(response.status, 200);
+    const state = await response.json();
+    assert.equal(state.simulationMode, 'manual');
+    assert.equal(state.manualScenario, manualScenario);
+    assert.equal(state.mode, 'ready');
+    assert.equal(state.clock, 0);
+    assert.equal(state.resources.length, fleetSize);
+    assert.ok(state.resources.every(resource => resource.status === 'AVAILABLE'));
+    assert.deepEqual(state.incidents, []);
+    assert.equal(state.guided, null);
+  }
+
+  const invalid = await post(base, 'reset', { simulationMode: 'manual', manualScenario: 'benchmark' });
+  assert.equal(invalid.status, 400);
+  let state = await post(base, 'incident', {
+    priority: 'LOW', latitude: 26.16, longitude: 91.74, serviceDuration: 8
+  }).then(response => response.json());
+  assert.equal(state.incidents.length, 1);
+  state = await post(base, 'reset', { simulationMode: 'manual', manualScenario: 'critical' })
+    .then(response => response.json());
+  assert.equal(state.resources.length, 3);
+  assert.deepEqual(state.incidents, []);
+
+  await post(base, 'reset', { simulationMode: 'manual', manualScenario: 'high' });
+  await post(base, 'speed', { speed: 30 });
+  await post(base, 'start');
+  state = await waitForState(base, snapshot => snapshot.clock >= 3);
+  assert.deepEqual(state.incidents, []);
 });
 
 test('a running critical incident cannot reassign an ambulance in active service', async t => {

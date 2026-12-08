@@ -36,9 +36,14 @@ function renderMode(state) {
   get('manualMode').disabled = sending;
   get('automaticMode').disabled = sending;
   get('modeHelp').textContent = manual
-    ? 'Report incidents and trigger breakdowns yourself, or run the guided example. Changing mode starts a fresh run.'
+    ? 'Manual presets start with no incidents. Report calls and control ambulance availability yourself.'
     : 'A seeded scenario reports incidents as time advances. Compare strategies below. Changing mode starts a fresh run.';
+  get('manualScenarioSetting').hidden = !manual;
+  get('manualScenario').disabled = sending;
+  get('manualScenarioInfo').hidden = !manual;
   get('scenarioSetting').hidden = manual;
+  get('scenario').disabled = sending;
+  get('automaticScenarioInfo').hidden = manual;
   get('incidentForm').hidden = !manual;
   get('guidedPanel').hidden = !manual;
   get('availabilityHeading').hidden = !manual;
@@ -63,6 +68,33 @@ function renderMode(state) {
   get('playback').disabled = phase === 'setup';
 }
 
+function renderScenarioInfo(state) {
+  const manual = state.simulationMode === 'manual';
+  const guided = manual && state.guided;
+  const selectedScenario = get('scenario').value || state.scenario;
+  const scenarioInfo = manual ? null : state.config.scenarioDetails?.[selectedScenario] ?? state.scenarioInfo;
+  if (manual) {
+    const preset = state.config.manualPresets[state.manualScenario];
+    get('manualScenarioDescription').textContent = guided
+      ? 'Guided reallocation demonstration using three ambulances.'
+      : preset.description;
+    get('manualScenarioInstructions').textContent = guided
+      ? 'Watch the critical incident trigger a cost-based reassessment, then resume the simulation.'
+      : preset.instructions;
+    const { incidents } = state;
+    const countPriority = priority => incidents.filter(incident => incident.priority === priority).length;
+    get('reportedIncidentCount').textContent = String(incidents.length);
+    get('criticalIncidentCount').textContent = String(countPriority('CRITICAL'));
+    get('highIncidentCount').textContent = String(countPriority('HIGH'));
+    get('mediumIncidentCount').textContent = String(countPriority('MEDIUM'));
+    get('lowIncidentCount').textContent = String(countPriority('LOW'));
+  } else {
+    get('automaticScenarioDescription').textContent = scenarioInfo.description;
+    get('automaticScenarioMetrics').textContent =
+      `${scenarioInfo.generatedIncidents} generated incidents · ${scenarioInfo.fleetSize} ambulances`;
+  }
+}
+
 function renderSummary(state) {
   const { incidents, resources, mode, clock, horizon, strategy, scenario, config } = state;
   get('availableAmbulances').textContent = resources.filter(r => r.status === 'AVAILABLE').length;
@@ -72,7 +104,11 @@ function renderSummary(state) {
   get('clock').textContent = `${format(clock)} / ${horizon} min`;
   get('mode').textContent = mode;
   get('mode').dataset.mode = mode;
-  const runLabel = state.guided ? 'Guided demo' : scenario ? config.scenarios[scenario] : 'Manual demo';
+  const runLabel = state.guided
+    ? 'Guided demo'
+    : state.simulationMode === 'manual'
+      ? `Manual preset · ${config.manualPresets[state.manualScenario].label}`
+      : `Seeded benchmark · ${config.scenarios[scenario]}`;
   get('activeRun').textContent = `${runLabel} · ${config.strategies[strategy]}`;
   get('runSimulationBtn').disabled = mode !== 'ready';
   get('pauseSimulationBtn').disabled = mode !== 'running';
@@ -271,11 +307,15 @@ function applySettings(state) {
   for (const id of ['scenario', 'strategy', 'averageSpeed', 'switchingPenalty']) {
     if (state[id] !== null) get(id).value = state[id];
   }
+  if (state.manualScenario) get('manualScenario').value = state.manualScenario;
 }
 
 function renderDashboard(state) {
   if (!configured) {
     options('scenario', state.config.scenarios);
+    options('manualScenario', Object.fromEntries(
+      Object.entries(state.config.manualPresets).map(([value, preset]) => [value, preset.label])
+    ));
     options('strategy', state.config.strategies);
     applySettings(state);
     const { manualBounds, center } = state.config;
@@ -291,6 +331,7 @@ function renderDashboard(state) {
   if (modeChanged) applySettings(state);
   lastState = state;
   renderMode(state);
+  renderScenarioInfo(state);
   if (modeChanged && state.simulationMode === 'automatic' && !experiments && !loadingExperiments) {
     initializeExperiments();
   }
@@ -348,6 +389,7 @@ async function send(command) {
     get('notice').dataset.source = 'command';
     get('notice').textContent = error.message;
     if (lastState) get('playback').value = String(lastState.speed);
+    if (command.action === 'reset' && lastState) applySettings(lastState);
   } finally {
     sending = false;
     if (lastState) renderMode(lastState);
@@ -429,6 +471,7 @@ get('settingsForm').addEventListener('submit', event => {
   send({
     action: 'reset', simulationMode: lastState?.simulationMode,
     scenario: lastState?.simulationMode === 'automatic' ? get('scenario').value : undefined,
+    manualScenario: lastState?.simulationMode === 'manual' ? get('manualScenario').value : undefined,
     strategy: get('strategy').value,
     averageSpeed: get('averageSpeed').valueAsNumber, switchingPenalty: get('switchingPenalty').valueAsNumber
   });
@@ -452,6 +495,18 @@ for (const id of ['latitude', 'longitude']) {
   });
 }
 get('experimentScenario').addEventListener('change', renderExperiments);
+get('manualScenario').addEventListener('change', event => {
+  if (lastState?.simulationMode !== 'manual') return;
+  send({
+    action: 'reset', simulationMode: 'manual', manualScenario: event.target.value,
+    strategy: get('strategy').value,
+    averageSpeed: get('averageSpeed').valueAsNumber,
+    switchingPenalty: get('switchingPenalty').valueAsNumber
+  });
+});
+get('scenario').addEventListener('change', () => {
+  if (lastState?.simulationMode === 'automatic') renderScenarioInfo(lastState);
+});
 get('chartMetric').addEventListener('change', renderExperiments);
 poll();
 setInterval(poll, 350);

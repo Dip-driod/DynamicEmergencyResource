@@ -18,6 +18,44 @@ const SCENARIOS = {
   breakdown: 'Ambulance breakdown',
   high: 'High demand · limited fleet'
 };
+const SCENARIO_DESCRIPTIONS = {
+  normal: 'Steady incident arrivals across a typical demand period.',
+  critical: 'A sudden critical call joins the regular incident stream.',
+  breakdown: 'A regular incident stream with one ambulance temporarily unavailable.',
+  high: 'A surge of incidents arrives while only two ambulances are in the fleet.'
+};
+const MANUAL_PRESETS = {
+  custom: {
+    label: 'Custom — User Controlled',
+    description: 'Start with an empty fleet and create incidents and breakdowns yourself.',
+    instructions: 'Report calls and use Break down/Restore in the ambulance table.',
+    fleetSize: 3
+  },
+  normal: {
+    label: 'Normal Demand',
+    description: 'A three-ambulance setup for steady, user-reported calls.',
+    instructions: 'Add incidents manually; no calls are preloaded.',
+    fleetSize: 3
+  },
+  critical: {
+    label: 'Sudden Critical Incident',
+    description: 'A three-ambulance setup for demonstrating a critical call.',
+    instructions: 'Report routine calls, then manually add a CRITICAL incident.',
+    fleetSize: 3
+  },
+  breakdown: {
+    label: 'Ambulance Breakdown',
+    description: 'A three-ambulance setup to demonstrate unit unavailability.',
+    instructions: 'Use Break down/Restore; all units start available.',
+    fleetSize: 3
+  },
+  high: {
+    label: 'High Demand — Limited Fleet',
+    description: 'A limited two-ambulance fleet for user-created high demand.',
+    instructions: 'Report multiple incidents manually; none are preloaded.',
+    fleetSize: 2
+  }
+};
 
 // LCG with fixed 32-bit state. Generate each scenario once and replay it.
 function randomSource(seed) {
@@ -59,8 +97,9 @@ function createScenario(name, seed) {
   return { resources, events, horizon: 90 };
 }
 
-function createManualScenario() {
-  return { resources: RESOURCES, events: [], horizon: 90 };
+function createManualScenario(name = 'custom') {
+  if (!Object.hasOwn(MANUAL_PRESETS, name)) throw new RangeError('Unknown manual demonstration preset.');
+  return { resources: RESOURCES.slice(0, MANUAL_PRESETS[name].fleetSize), events: [], horizon: 90 };
 }
 
 function createGuidedScenario() {
@@ -85,5 +124,6 @@ function createGuidedScenario() {
 }
 
 module.exports = {
-  CENTER, BOUNDS, MANUAL_BOUNDS, SCENARIOS, createScenario, createManualScenario, createGuidedScenario
+  CENTER, BOUNDS, MANUAL_BOUNDS, SCENARIOS, SCENARIO_DESCRIPTIONS, MANUAL_PRESETS,
+  createScenario, createManualScenario, createGuidedScenario
 };

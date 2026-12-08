@@ -31,6 +31,82 @@ function readScript(name) {
   return fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 }
 
+test('scenario controls describe manual presets and automatic benchmark scenarios', () => {
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    document: { getElementById: get, createElement: () => new Element() }
+  });
+  const source = readScript('dashboard.js');
+  vm.runInContext(source.slice(0, source.indexOf('for (const [id, action]')), context);
+
+  context.state = {
+    simulationMode: 'manual', guided: null,
+    manualScenario: 'custom',
+    incidents: [
+      { priority: 'CRITICAL', status: 'PENDING' },
+      { priority: 'HIGH', status: 'ASSIGNED' },
+      { priority: 'HIGH', status: 'COMPLETED' },
+      { priority: 'LOW', status: 'PENDING' }
+    ],
+    resources: [
+      { status: 'AVAILABLE' }, { status: 'EN_ROUTE' },
+      { status: 'SERVICING' }, { status: 'UNAVAILABLE', assignedIncidentId: 'incident' }
+    ],
+    config: {
+      manualPresets: {
+        custom: {
+          description: 'Start with an empty fleet and create incidents and breakdowns yourself.',
+          instructions: 'Report calls and use Break down/Restore in the ambulance table.'
+        }
+      }
+    }
+  };
+  vm.runInContext('renderScenarioInfo(state);', context);
+  assert.equal(get('manualScenarioDescription').textContent,
+    'Start with an empty fleet and create incidents and breakdowns yourself.');
+  assert.equal(get('manualScenarioInstructions').textContent,
+    'Report calls and use Break down/Restore in the ambulance table.');
+  assert.deepEqual(
+    ['reportedIncidentCount', 'criticalIncidentCount', 'highIncidentCount', 'mediumIncidentCount', 'lowIncidentCount']
+      .map(id => get(id).textContent),
+    ['4', '1', '2', '0', '1']
+  );
+
+  context.state = {
+    simulationMode: 'automatic', guided: null, scenario: 'high',
+    config: {
+      scenarios: { high: 'High demand · limited fleet' },
+      scenarioDetails: {
+        high: {
+          description: 'A surge of incidents arrives while only two ambulances are in the fleet.',
+          generatedIncidents: 28, fleetSize: 2
+        }
+      }
+    },
+    scenarioInfo: {
+      description: 'A surge of incidents arrives while only two ambulances are in the fleet.',
+      generatedIncidents: 28, fleetSize: 2
+    }
+  };
+  vm.runInContext('renderScenarioInfo(state);', context);
+  assert.equal(get('automaticScenarioDescription').textContent,
+    'A surge of incidents arrives while only two ambulances are in the fleet.');
+  assert.equal(get('automaticScenarioMetrics').textContent, '28 generated incidents · 2 ambulances');
+
+  get('scenario').value = 'normal';
+  context.state.config.scenarios.normal = 'Normal demand';
+  context.state.config.scenarioDetails = {
+    normal: { description: 'Steady incident arrivals across a typical demand period.', generatedIncidents: 10, fleetSize: 3 }
+  };
+  vm.runInContext('renderScenarioInfo(state);', context);
+  assert.equal(get('automaticScenarioDescription').textContent, 'Steady incident arrivals across a typical demand period.');
+  assert.equal(get('automaticScenarioMetrics').textContent, '10 generated incidents · 3 ambulances');
+});
+
 test('dashboard renders counts, incident rows and latest cost from engine snapshots', () => {
   const elements = new Map();
   const get = id => {
@@ -84,6 +160,7 @@ test('dashboard separates mode controls and explains the guided math', () => {
   };
   vm.runInContext('renderMode(state); renderDecision(state);', context);
   assert.equal(get('manualMode')['aria-pressed'], 'true');
+  assert.equal(get('manualScenarioSetting').hidden, false);
   assert.equal(get('scenarioSetting').hidden, true);
   assert.equal(get('evaluation').hidden, true);
   assert.equal(get('incidentForm').hidden, false);
@@ -107,6 +184,7 @@ test('dashboard separates mode controls and explains the guided math', () => {
   assert.equal(get('guidedPanel').hidden, true);
   assert.equal(get('incidentForm').hidden, true);
   assert.equal(get('availabilityHeading').hidden, true);
+  assert.equal(get('manualScenarioSetting').hidden, true);
   assert.equal(get('scenarioSetting').hidden, false);
   assert.equal(get('evaluation').hidden, false);
 });

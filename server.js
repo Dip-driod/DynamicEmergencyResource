@@ -4,7 +4,8 @@ const path = require('node:path');
 const { Simulation, STRATEGIES, DEFAULT_AVERAGE_SPEED } = require('./simulation/simulation');
 const { DEFAULT_SWITCHING_PENALTY, PRIORITY_WEIGHTS } = require('./simulation/reallocation');
 const {
-  BOUNDS, CENTER, MANUAL_BOUNDS, SCENARIOS, createScenario, createManualScenario, createGuidedScenario
+  BOUNDS, CENTER, MANUAL_BOUNDS, SCENARIOS, SCENARIO_DESCRIPTIONS, MANUAL_PRESETS,
+  createScenario, createManualScenario, createGuidedScenario
 } = require('./simulation/scenarios');
 const { runExperiments, toCSV, METRICS } = require('./simulation/experiments');
 
@@ -49,8 +50,18 @@ function checkNumber(value, min, max, label) {
 }
 
 function createServer() {
+  const scenarioDetails = Object.fromEntries(Object.keys(SCENARIOS).map(name => {
+    const config = createScenario(name, DEMO_SEED);
+    return [name, {
+      description: SCENARIO_DESCRIPTIONS[name],
+      generatedIncidents: config.events.filter(event => event.type === 'incident').length,
+      fleetSize: config.resources.length
+    }];
+  }));
   let simulation;
   let scenario;
+  let scenarioInfo;
+  let manualScenario = 'custom';
   let horizon;
   let mode;
   let simulationMode = 'manual';
@@ -62,6 +73,7 @@ function createServer() {
 
   function reset({
     scenario: name, simulationMode: kind = name === undefined ? simulationMode : 'automatic',
+    manualScenario: selectedManualScenario,
     strategy = 'dynamic',
     averageSpeed = DEFAULT_AVERAGE_SPEED, switchingPenalty = DEFAULT_SWITCHING_PENALTY
   } = {}) {
@@ -69,10 +81,14 @@ function createServer() {
     checkNumber(switchingPenalty, 0, 1000, 'Switching penalty');
     if (!['manual', 'automatic'].includes(kind)) throw new RangeError('Choose a simulation mode.');
     const selected = name ?? scenario ?? 'critical';
-    const config = kind === 'automatic' ? createScenario(selected, DEMO_SEED) : createManualScenario();
+    const manualSelection = selectedManualScenario ?? manualScenario;
+    if (!Object.hasOwn(MANUAL_PRESETS, manualSelection)) throw new RangeError('Choose a manual demonstration preset.');
+    const config = kind === 'automatic' ? createScenario(selected, DEMO_SEED) : createManualScenario(manualSelection);
     simulation = new Simulation({ ...config, strategy, averageSpeed, switchingPenalty });
     simulationMode = kind;
     scenario = kind === 'automatic' ? selected : null;
+    manualScenario = manualSelection;
+    scenarioInfo = kind === 'automatic' ? scenarioDetails[selected] : null;
     guided = null;
     horizon = config.horizon;
     mode = 'ready';
@@ -99,10 +115,12 @@ function createServer() {
   function state() {
     const { clock, resources, incidents, strategy, averageSpeed, switchingPenalty, lastDecision, log } = simulation;
     return {
-      mode, simulationMode, guided, clock, horizon, speed, scenario, strategy, averageSpeed, switchingPenalty, lastDecision,
+      mode, simulationMode, guided, clock, horizon, speed, scenario, scenarioInfo, manualScenario,
+      strategy, averageSpeed, switchingPenalty, lastDecision,
       resources, incidents, log: log.slice(-80),
       config: {
-        strategies: STRATEGIES, scenarios: SCENARIOS, center: CENTER, bounds: BOUNDS,
+        strategies: STRATEGIES, scenarios: SCENARIOS, scenarioDetails, manualPresets: MANUAL_PRESETS,
+        center: CENTER, bounds: BOUNDS,
         manualBounds: MANUAL_BOUNDS, priorityWeights: PRIORITY_WEIGHTS
       }
     };
@@ -125,6 +143,7 @@ function createServer() {
         const config = createGuidedScenario();
         simulation = new Simulation({ ...config, strategy: 'dynamic' });
         scenario = null;
+        manualScenario = 'custom';
         horizon = config.horizon;
         guided = { phase: 'setup', criticalAt: config.criticalAt };
         manualId = 0;

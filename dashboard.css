@@ -78,6 +78,7 @@ h3 { font-size: .93rem; }
 .controls .toolbar { margin: 10px 0 14px; }
 .controls { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin-bottom: 10px; }
+#manualScenarioSetting, #scenarioSetting { grid-column: 1 / -1; }
 label { display: grid; gap: 4px; font-size: .78rem; font-weight: 650; color: var(--muted); }
 .playback { margin-top: 12px; }
 .divided { margin-top: 14px; padding-top: 11px; border-top: 1px solid var(--line); }
@@ -151,6 +152,23 @@ tbody tr:hover { background: #f7faff; }
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px;
   margin-bottom: 16px;
 }
+.scenario-copy {
+  margin: -2px 0 10px; padding: 8px 10px; border-left: 3px solid #bfd4f2;
+  background: #f4f8fd; border-radius: 0 7px 7px 0;
+}
+.scenario-copy p { color: var(--muted); font-size: .78rem; line-height: 1.35; }
+.scenario-copy p + p { margin-top: 4px; }
+.scenario-copy .scenario-note { color: #355b8b; font-size: .72rem; font-weight: 700; }
+.incident-priority-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+  gap: 5px; margin: 8px 0 0; font-size: .72rem;
+}
+.incident-priority-grid div {
+  display: flex; justify-content: space-between; gap: 5px;
+  padding: 4px 6px; background: #fff; border: 1px solid var(--line); border-radius: 5px;
+}
+.incident-priority-grid dt { color: var(--muted); }
+.incident-priority-grid dd { margin: 0; font-weight: 720; font-variant-numeric: tabular-nums; }
 .mode-picker button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
 .guide { background: #edf5ff; border-color: #bfd4f2; }
 .guide a { display: inline-block; margin-top: 4px; font-size: .86rem; color: #184abb; }
