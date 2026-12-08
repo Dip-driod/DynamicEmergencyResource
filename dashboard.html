@@ -43,6 +43,28 @@
       </div>
       <button id="guidedDemoBtn" type="button" class="primary" disabled>Run guided demo</button>
     </section>
+    <section class="panel guide starvation-guide" id="starvationPanel" aria-labelledby="starvationHeading">
+      <div>
+        <h2 id="starvationHeading">Guided Starvation Demonstration</h2>
+        <p id="starvationStatus" class="muted" role="status">After your manual demonstration, compare three configurations using the same predefined calls. Next Event pauses at every report, arrival and service completion.</p>
+      </div>
+      <div class="toolbar demo-selectors">
+        <label>Labelled sub-example<select id="starvationExample"><option value="weight">1. Aging changes the cost decision</option><option value="safeguard">2. A safeguard overrides a cheaper switch</option></select></label>
+        <label>Starting configuration<select id="starvationVariant"><option value="original">Original Algorithm — Without Aging</option><option value="aging_only">Aging Only — Without Additional Starvation Safeguards</option><option value="full">Aging + Safeguards — Complete Dynamic V2</option></select></label>
+      </div>
+      <div class="toolbar">
+        <button id="starvationBaselineBtn" type="button" disabled>Start Starvation Demo</button>
+        <button id="starvationPlayBtn" type="button" class="primary" disabled>Play to Next Event</button>
+        <button id="starvationNextBtn" type="button" disabled>Next Event</button>
+        <button id="starvationOriginalBtn" type="button" disabled>Replay Original</button>
+        <button id="starvationAgingOnlyBtn" type="button" disabled>Replay with Aging Only</button>
+        <button id="starvationAgingBtn" type="button" disabled>Replay with Aging + Safeguards</button>
+        <button id="starvationRestartBtn" type="button" disabled>Restart Demo</button>
+        <button id="starvationExitBtn" type="button" disabled>Exit Guided Demo</button>
+      </div>
+      <p id="starvationStage" class="demo-stage" hidden></p>
+      <p id="starvationSettings" class="muted" hidden></p>
+    </section>
     <div class="section-heading">
       <div><h2>Dispatch console</h2><p id="activeRun">Connecting to the simulation backend…</p></div>
       <div class="clock"><span id="mode">Connecting</span><strong id="clock">—</strong></div>
@@ -61,16 +83,50 @@
         <div id="map" aria-label="Map of simulated incidents and ambulances"></div>
         <div class="map-footer">
           <div class="legend" aria-label="Incident priorities">
-            <span class="ambulance-key">Ambulance</span><span class="selected-key">Selected location</span>
+            <span class="unit-available">Available</span><span class="unit-en-route">En route</span><span class="unit-servicing">Servicing</span><span class="unit-unavailable">Unavailable</span>
+            <span class="selected-key">Selected location</span>
             <span class="critical">Critical</span><span class="high">High</span>
             <span class="medium">Medium</span><span class="low">Low</span>
           </div>
           <p id="mapStatus">Click the map to set an incident location.</p>
+          <p id="guideMapLegend" hidden>Gold ring: original call · Cyan ring: newest call · Grey dotted line: previous destination · Red dashed line: changed destination</p>
+        </div>
+        <div id="starvationKeyComparison" class="demo-key-comparison" hidden>
+          <h3>Same calls, three decisions <span id="keyComparisonTime"></span></h3>
+          <p class="muted">Computed by three matched engine replays. Costs use predicted response times.</p>
+          <div id="keyComparisonCards" class="demo-cards"></div>
         </div>
       </section>
       <section class="panel controls">
-        <h2>Simulation controls</h2>
-        <div class="toolbar">
+        <h2 id="simulationControlsHeading">Simulation controls</h2>
+        <p id="guidedControlsNote" class="muted" hidden>Inputs are fixed for fair replays. Exit Guided Demo restores manual controls.</p>
+        <div id="starvationFocus" class="demo-focus" hidden aria-labelledby="focusHeading">
+          <p id="focusStage" class="demo-stage"></p>
+          <p id="focusStageHelp" class="muted"></p>
+          <div class="toolbar demo-step-controls"><button id="starvationPlayInlineBtn" type="button" class="primary" disabled>Play to Next Event</button><button id="starvationNextInlineBtn" type="button" disabled>Next Event</button></div>
+          <progress id="demoProgress" max="1" value="0" aria-label="Progress to next event" hidden></progress>
+          <h3 id="focusHeading">Original incident · STARVE-OLD</h3>
+          <p id="focusDestination" class="demo-destination"></p>
+          <dl class="demo-destinations"><div><dt>Before reassessment</dt><dd id="focusBefore">—</dd></div><div><dt>After reassessment</dt><dd id="focusAfter">—</dd></div></dl>
+          <p id="focusDirection" class="demo-direction" role="status"></p>
+          <p class="muted">Original status: <strong id="focusStatus">—</strong> · Observed response: <span id="focusResponse">—</span> min</p>
+          <dl class="demo-metrics">
+            <div><dt>Elapsed wait (min)</dt><dd id="focusWait">—</dd></div>
+            <div><dt>Voluntary diversions</dt><dd id="focusDiversions">—</dd></div>
+            <div><dt>Original priority weight</dt><dd id="focusBase">—</dd></div>
+            <div><dt>Effective decision weight</dt><dd id="focusWeight">—</dd></div>
+          </dl>
+          <div class="demo-formula"><span>Effective Weight = Base Weight + Aging Factor × Waiting Time</span><strong id="focusFormula"></strong><span>Aging factor: <span id="focusFactor">—</span> / min</span></div>
+          <dl class="demo-metrics demo-costs">
+            <div><dt>Stay cost</dt><dd id="focusStay">—</dd></div>
+            <div><dt>Switch cost, with penalty</dt><dd id="focusSwitch">—</dd></div>
+          </dl>
+          <strong id="focusDecision" class="demo-decision"></strong>
+          <p id="focusReason" class="demo-reason" role="status"></p>
+          <p id="focusCostTime" class="muted"></p>
+          <a href="#decisions">Expand the detailed calculation</a>
+        </div>
+        <div class="toolbar" id="ordinaryPlayback">
           <button id="runSimulationBtn" class="primary" disabled>Start</button>
           <button id="pauseSimulationBtn" disabled>Pause</button>
           <button id="resumeSimulationBtn" disabled>Resume</button>
@@ -82,6 +138,19 @@
             <label>Allocation strategy<select id="strategy"></select></label>
             <label>Ambulance speed (km/h)<input id="averageSpeed" type="number" min="5" max="120" step="any" required></label>
             <label>Switching penalty<input id="switchingPenalty" type="number" min="0" max="1000" step="any" required></label>
+          </div>
+          <label class="toggle"><input id="agingEnabled" type="checkbox"> Enable Starvation Mitigation</label>
+          <p class="muted">Applies to Dynamic Cost-Based Reallocation after reset.</p>
+          <div id="agingSettings" hidden>
+            <label>Aging factor (weight / simulated min)<input id="agingFactor" type="number" min="0" max="10" step="any" value="0.1" required></label>
+            <details class="aging-safeguards">
+              <summary>Critical protection and diversion limits</summary>
+              <div class="form-grid">
+                <label>Non-critical weight cap<input id="nonCriticalWeightCap" type="number" min="5" max="10" step="any" value="9" required></label>
+                <label>Critical extra delay per switch (min)<input id="maxCriticalDelayIncrease" type="number" min="0" max="120" step="any" value="2" required></label>
+                <label>Maximum diversions per incident<input id="maxDisplacements" type="number" min="0" max="100" step="1" value="2" required></label>
+              </div>
+            </details>
           </div>
           <div id="manualScenarioInfo" class="scenario-copy">
             <p class="scenario-note">Manual demonstration preset · not a seeded benchmark</p>
@@ -101,7 +170,7 @@
           </div>
           <button id="resetSimulationBtn" type="submit">Reset and apply settings</button>
         </form>
-        <label class="playback">Playback speed
+        <label class="playback" id="playbackSetting">Playback speed
           <select id="playback" disabled>
             <option value="0.5">0.5×</option><option value="1">1×</option><option value="3">3×</option>
             <option value="10">10×</option><option value="30">30×</option>
@@ -119,6 +188,16 @@
         </form>
       </section>
     </div>
+    <section id="starvationComparison" class="panel demo-comparison" hidden>
+      <details><summary>Full observed outcomes and calculation details</summary>
+      <p id="starvationComparisonInfo" class="muted"></p>
+      <div class="table-wrapper"><table>
+        <thead><tr><th>Configuration</th><th>Diversions: original / all</th><th>Observed wait (min)</th><th>Observed response (min)</th><th>Weight at key decision</th><th>Predicted stay cost</th><th>Predicted switch cost</th><th>Key decision / final outcome</th><th>Reason</th></tr></thead>
+        <tbody id="starvationComparisonRows"></tbody>
+      </table></div>
+      <p class="muted">Costs use predicted responses at the key decision; observed response is measured when the ambulance actually reaches the incident. Wait ends at first contact or the observation cutoff. These synthetic examples demonstrate mechanisms; aging does not eliminate starvation or guarantee a maximum wait.</p>
+      </details>
+    </section>
     <section class="summary-grid" aria-label="Simulation counts">
       <div class="card"><h3>Available ambulances</h3><p id="availableAmbulances">—</p></div>
       <div class="card"><h3>Occupied ambulances</h3><p id="busyAmbulances">—</p></div>
@@ -135,6 +214,7 @@
       </section>
       <section class="panel decision-panel" id="decisions">
         <h2>Dispatch decisions</h2>
+        <p id="agingExplanation" class="muted" hidden></p>
         <div class="allocation-note">
           <h3>Latest allocation</h3>
           <p id="allocationExplanation" class="muted">Add an incident to see why an ambulance was chosen.</p>
@@ -155,9 +235,12 @@
             <p class="muted">Each plan sums priority weight × response time for pending and en-route incidents. The switch adds the penalty once; stay does not. Already in-service calls show their observed response in both plans and are excluded from these totals.</p>
             <div class="table-wrapper"><table>
               <thead><tr>
-                <th scope="col">Incident</th><th scope="col">Priority</th><th scope="col">Weight</th>
+                <th scope="col">Incident</th><th scope="col">Priority</th><th scope="col" id="costWeightHeading">Weight</th>
                 <th scope="col">Stay response (min)</th><th scope="col">Stay weighted delay</th>
                 <th scope="col">Switch response (min)</th><th scope="col">Switch weighted delay</th>
+                <th id="costBaseHeading" scope="col" hidden>Base weight</th>
+                <th id="costWaitHeading" scope="col" hidden>Wait at decision (min)</th>
+                <th id="costFactorHeading" scope="col" hidden>Aging factor</th>
               </tr></thead>
               <tbody id="costRows"></tbody>
             </table></div>
@@ -168,7 +251,7 @@
       <section class="panel">
         <h2>Incidents</h2>
         <div class="table-wrapper tall"><table>
-          <thead><tr><th scope="col">Incident</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Ambulance</th><th scope="col">Response (min)</th></tr></thead>
+          <thead><tr><th scope="col">Incident</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Ambulance</th><th scope="col">Response (min)</th><th id="agingIncidentHeading" scope="col" hidden>Scheduling · base + factor × wait = effective</th></tr></thead>
           <tbody id="incidentTableBody"></tbody>
         </table></div>
       </section>
@@ -184,11 +267,12 @@
       <div class="panel-heading evaluation-heading">
         <div><h2>Strategy comparison</h2><p id="experimentInfo">Loading matched simulation runs…</p></div>
         <div class="toolbar exports">
-          <a class="button" href="/api/experiments/summary.csv" download>Summary CSV</a>
-          <a class="button" href="/api/experiments/runs.csv" download>All runs CSV</a>
+          <a id="summaryExport" class="button" href="/api/experiments/summary.csv" download>Summary CSV</a>
+          <a id="runsExport" class="button" href="/api/experiments/runs.csv" download>All runs CSV</a>
         </div>
       </div>
       <div class="toolbar filters">
+        <label>Experiment<select id="experimentSet"><option value="original">Original four algorithms · 480 runs</option><option value="aging">Original vs aging · 240 paired runs</option></select></label>
         <label>Scenario<select id="experimentScenario"></select></label>
         <label>Chart metric<select id="chartMetric"></select></label>
       </div>
@@ -198,6 +282,7 @@
         <tbody id="experimentRows"></tbody>
       </table></div>
       <p class="muted">Response means use incidents reached by the cutoff. Weighted delay includes elapsed waiting for incidents still awaiting a response. Reach counts and metric definitions are in the CSV and README.</p>
+      <p id="agingExperimentNote" class="muted" hidden>Aging comparison uses default factor 0.1 and safeguards, independent of console settings. Both variants use fixed medical weights for evaluation. Max wait is the mean of per-run maxima; unreached counts include en-route calls. Full maxima and low-priority reach counts are in the CSV. Aging does not guarantee a maximum wait.</p>
     </section>
   </main>
 </body>

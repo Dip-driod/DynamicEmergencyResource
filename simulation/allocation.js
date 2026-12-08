@@ -85,6 +85,14 @@ function getHighestPriorityIncident(incidents) {
   return highestPriorityIncident;
 }
 function assignResource(incident, resource) {
+  // Reject invalid ownership before mutating either side. Transfers must detach
+  // the old owner first; assignment must never silently overwrite an active link.
+  if (!['PENDING', 'UNASSIGNED'].includes(incident.status) || incident.assignedResourceId != null) {
+    throw new RangeError(`Incident ${incident.id} is already assigned or is not pending.`);
+  }
+  if (resource.status !== 'AVAILABLE' || resource.assignedIncidentId != null || resource.trip != null) {
+    throw new RangeError(`Ambulance ${resource.id} must be available and unassigned.`);
+  }
   resource.status = 'BUSY';
   resource.assignedIncidentId = incident.id;
   incident.status = 'ASSIGNED';

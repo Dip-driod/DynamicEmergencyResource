@@ -6,6 +6,7 @@ const {
 const { travelMinutes } = require('./response-time');
 const { DEFAULT_SWITCHING_PENALTY } = require('./reallocation');
 const { byArrival, planReallocation } = require('./dispatch-plan');
+const { agingOptions, schedulingWeight, compareAgedIncidents } = require('./aging');
 
 const STRATEGIES = {
   fcfs: 'First Come First Serve',
@@ -18,9 +19,12 @@ const DEFAULT_AVERAGE_SPEED = 35;
 class Simulation {
   constructor({
     resources, events = [], strategy = 'dynamic', averageSpeed = DEFAULT_AVERAGE_SPEED,
-    switchingPenalty = DEFAULT_SWITCHING_PENALTY, forecastMinutes = 120, logEvents = true
+    switchingPenalty = DEFAULT_SWITCHING_PENALTY, forecastMinutes = 120, logEvents = true, aging = {}
   }) {
     if (!Object.hasOwn(STRATEGIES, strategy)) throw new RangeError('Unknown strategy.');
+    if (new Set(resources.map(resource => resource.id)).size !== resources.length) {
+      throw new RangeError('Unique ambulance IDs are required.');
+    }
     if (!Number.isFinite(averageSpeed) || averageSpeed <= 0 ||
         !Number.isFinite(switchingPenalty) || switchingPenalty < 0 ||
         !Number.isFinite(forecastMinutes) || forecastMinutes <= 0) {
@@ -32,6 +36,10 @@ class Simulation {
     this.eventIndex = 0;
     this.clock = 0;
     this.strategy = strategy;
+    this.aging = agingOptions(aging);
+    if (this.aging.enabled && strategy !== 'dynamic') {
+      throw new RangeError('Starvation mitigation requires the dynamic strategy.');
+    }
     this.averageSpeed = averageSpeed;
     this.switchingPenalty = switchingPenalty;
     this.forecastMinutes = forecastMinutes;
@@ -52,6 +60,7 @@ class Simulation {
   }
 
   registerIncident(details) {
+    if (this.incidentById(details.id)) throw new RangeError('Unique incident IDs are required.');
     const incident = new Incident({ ...details, arrivalTime: this.clock, status: 'PENDING' });
     this.incidents.push(incident);
     this.record('incident', `${incident.id} reported · ${incident.priority}`);
@@ -60,7 +69,7 @@ class Simulation {
 
   addIncident(details) {
     const incident = this.registerIncident(details);
-    this.dispatch(incident.priority === 'CRITICAL' ? ['critical incident'] : []);
+    this.dispatch(incident.priority === 'CRITICAL' ? ['critical incident'] : this.aging.enabled ? ['incident reported'] : []);
     this.finishImmediateTransitions();
     if (incident.status === 'PENDING') {
       this.record('waiting', `${incident.id} is pending. All ambulances are busy or unavailable, and no diversion was approved for this call.`);
@@ -68,6 +77,10 @@ class Simulation {
   }
 
   startTrip(incident, resource, allocation = assignResource(incident, resource), reassigned = false) {
+    if (resource.status !== 'BUSY' || resource.assignedIncidentId !== incident.id ||
+        incident.status !== 'ASSIGNED' || incident.assignedResourceId !== resource.id) {
+      throw new RangeError('A trip requires a newly assigned, reciprocal ambulance–incident pair.');
+    }
     const eta = travelMinutes(resource, incident, this.averageSpeed);
     resource.status = 'EN_ROUTE';
     resource.trip = {
@@ -78,7 +91,8 @@ class Simulation {
     this.record('allocation', `${resource.id} dispatched to ${incident.id} · ETA ${eta.toFixed(2)} min`, {
       incidentId: incident.id, resourceId: resource.id, priority: incident.priority,
       estimatedMinutes: eta, distanceKm: allocation.distance, averageSpeed: this.averageSpeed,
-      strategy: this.strategy, reassigned
+      strategy: this.strategy, reassigned,
+      ...(this.aging.enabled ? { scheduling: schedulingWeight(incident, this.clock, this.aging) } : {})
     });
   }
 
@@ -92,6 +106,13 @@ class Simulation {
   }
 
   nextAllocation() {
+    if (this.aging.enabled) {
+      const weights = new Map(this.incidents.map(i => [i.id, schedulingWeight(i, this.clock, this.aging)]));
+      const incident = this.incidents.filter(i => i.status === 'PENDING')
+        .sort((a, b) => compareAgedIncidents(a, b, weights))[0];
+      const resource = incident && findClosestAvailableResource(incident, this.resources);
+      return resource ? assignResource(incident, resource) : null;
+    }
     if (this.strategy === 'priority' || this.strategy === 'dynamic') {
       return allocateResource(this.incidents, this.resources);
     }
@@ -111,7 +132,11 @@ class Simulation {
   }
 
   detach(resource) {
+    if (resource.status !== 'EN_ROUTE') throw new RangeError('Only an en-route ambulance can be detached.');
     const incident = this.incidentById(resource.assignedIncidentId);
+    if (!incident || incident.assignedResourceId !== resource.id || incident.status !== 'ASSIGNED') {
+      throw new RangeError('Cannot detach an inconsistent ambulance–incident assignment.');
+    }
     incident.status = 'PENDING';
     incident.assignedResourceId = null;
     resource.assignedIncidentId = null;
@@ -135,13 +160,16 @@ class Simulation {
     } else if (change) {
       reason = 'Retain assignments because switching does not lower cost';
     }
+    if (costs.protection) reason = costs.protection;
     this.lastDecision = {
-      ...costs, at: this.clock, reason, triggers, candidate, switchingPenalty: this.switchingPenalty
+      ...costs, at: this.clock, reason, triggers, candidate, switchingPenalty: this.switchingPenalty,
+      ...(this.aging.enabled ? { aging: this.aging } : {})
     };
     this.record('decision', reason, this.lastDecision);
 
     if (costs.shouldReallocate) {
-      this.detach(change.redirected);
+      const displaced = this.detach(change.redirected);
+      if (!change.replacement) displaced.displacementCount++;
       this.startTrip(change.target, change.replacement ?? change.redirected, undefined, true);
       this.reallocations++;
     }
@@ -262,6 +290,7 @@ class Simulation {
         const event = this.events[this.eventIndex++];
         if (event.type === 'incident') {
           if (this.registerIncident(event.incident).priority === 'CRITICAL') triggers.add('critical incident');
+          else if (this.aging.enabled) triggers.add('incident reported');
         } else if (this.setAvailability(event.resourceId, false, event.recoveryAt)) {
           triggers.add('resource unavailable');
         }

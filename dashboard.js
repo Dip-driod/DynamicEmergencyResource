@@ -7,6 +7,7 @@ let pollInFlight = false;
 let lastState;
 let experiments;
 let loadingExperiments = false;
+let keyComparisonRun;
 
 function format(value) {
   return value === null || value === undefined ? '—' : value.toFixed(2);
@@ -26,7 +27,7 @@ function setLocation(latitude, longitude) {
 }
 
 function allowsManualEvents(state) {
-  return state.simulationMode === 'manual' && state.guided?.phase !== 'setup' && state.mode !== 'finished';
+  return state.simulationMode === 'manual' && !state.guided?.presentation && state.guided?.phase !== 'setup' && state.mode !== 'finished';
 }
 
 function renderMode(state) {
@@ -46,10 +47,19 @@ function renderMode(state) {
   get('automaticScenarioInfo').hidden = manual;
   get('incidentForm').hidden = !manual;
   get('guidedPanel').hidden = !manual;
+  get('starvationPanel').hidden = !manual;
   get('availabilityHeading').hidden = !manual;
   get('evaluation').hidden = manual;
   get('comparisonLink').hidden = manual;
-  const phase = state.guided?.phase;
+  const starvation = state.guided?.kind === 'starvation';
+  const phase = starvation ? null : state.guided?.phase;
+  get('starvationBaselineBtn').disabled = sending || phase === 'setup';
+  get('starvationAgingBtn').disabled = sending || !starvation || state.guided.enabled;
+  get('starvationStatus').textContent = !starvation
+    ? 'Compare the same critical call stream at minute 5. Review repeated diversions, then replay with aging and safeguards.'
+    : state.guided.enabled
+      ? 'Aging replay: at minute 5 the older critical call has weight 10 + 0.1 × 5 = 10.5. The two-diversion safeguard blocks its third diversion, even though switching is cheaper. New critical calls wait longer. Open Dispatch decisions, or Resume to follow the outcome.'
+      : 'Original policy: at minute 5, STARVE-OLD has lost its ambulance three times and is still waiting. Its report time remains minute 0. Select Replay with aging to compare identical reports, locations, fleet and service times.';
   const guide = get('guideStatus');
   const choice = state.lastDecision?.candidate;
   let guideText = 'Start a fresh example with three busy ambulances. The clock pauses when a critical call triggers a reassessment.';
@@ -66,6 +76,106 @@ function renderMode(state) {
   get('guideDecisionLink').hidden = phase !== 'review';
   get('guidedDemoBtn').disabled = sending || phase === 'setup';
   get('playback').disabled = phase === 'setup';
+  renderPresentation(state);
+}
+
+function renderPresentation(state) {
+  const demo = state.guided?.presentation ? state.guided : null;
+  const active = Boolean(demo);
+  get('starvationFocus').hidden = !active;
+  get('starvationStage').hidden = !active;
+  get('starvationSettings').hidden = !active;
+  get('guideMapLegend').hidden = !active;
+  get('starvationKeyComparison').hidden = !active;
+  get('guidedControlsNote').hidden = !active;
+  get('simulationControlsHeading').textContent = active ? 'Guided decision' : 'Simulation controls';
+  get('ordinaryPlayback').hidden = active;
+  get('playbackSetting').hidden = active;
+  get('settingsForm').hidden = active;
+  get('starvationComparison').hidden = !demo?.comparison;
+  get('starvationExample').disabled = sending || active;
+  get('starvationVariant').disabled = sending || active;
+  get('starvationNextBtn').disabled = sending || !active || demo.phase === 'complete';
+  get('starvationNextInlineBtn').disabled = get('starvationNextBtn').disabled;
+  get('starvationPlayBtn').disabled = get('starvationNextBtn').disabled || demo?.phase === 'playing';
+  get('starvationPlayInlineBtn').disabled = get('starvationPlayBtn').disabled;
+  for (const id of ['starvationOriginalBtn', 'starvationAgingOnlyBtn', 'starvationRestartBtn', 'starvationExitBtn']) get(id).disabled = sending || !active;
+  if (!active) {
+    if (state.guided?.kind !== 'starvation') {
+      get('starvationStatus').textContent = 'Start after your manual demonstration. Play to Next Event follows the ambulance and pauses automatically; Next Event skips straight to the same event.';
+    }
+    return;
+  }
+  get('starvationBaselineBtn').disabled = sending;
+  get('starvationAgingBtn').disabled = sending;
+  get('guidedDemoBtn').disabled = true;
+  get('playback').disabled = true;
+  get('incidentForm').hidden = true;
+  get('starvationExample').value = demo.example;
+  get('starvationVariant').value = demo.variant;
+  get('starvationStage').textContent = `${demo.exampleLabel} · ${demo.variantLabel} · Step ${demo.stepNumber}${demo.atKeyDecision ? ' · KEY DECISION' : ''}`;
+  get('starvationStatus').textContent = demo.eventText;
+  get('starvationSettings').textContent = `${demo.input.averageSpeed} km/h · switching penalty ${demo.input.switchingPenalty} · ${state.aging.enabled ? `aging factor ${state.aging.factor} / min` : 'aging disabled'} · ${state.aging.enabled && state.aging.safeguards ? 'additional safeguards enabled' : 'additional starvation safeguards disabled'} · active patient service always protected`;
+  const focus = demo.focus;
+  const calculation = focus.calculation;
+  const mechanismLabels = { none: 'Initial allocation', cost: 'Cost decision', aging: 'Aging changes the cost decision', safeguard: 'Safeguard overrides cheaper switch' };
+  get('focusStage').textContent = `Stage ${demo.stage.number} — ${demo.stage.title}`;
+  get('focusStageHelp').textContent = demo.stage.description;
+  get('demoProgress').hidden = !demo.playback;
+  get('demoProgress').value = demo.playback?.progress ?? 0;
+  const destination = state.resources[0]?.assignedIncidentId ?? 'Unassigned';
+  get('focusBefore').textContent = demo.reassessment?.beforeId ?? destination;
+  get('focusAfter').textContent = demo.reassessment?.afterId ?? (demo.reassessment ? 'Unassigned' : 'Awaiting reassessment');
+  get('focusDirection').textContent = demo.routeChange;
+  get('focusDirection').dataset.changed = String(Boolean(demo.reassessment?.changed));
+  get('focusHeading').textContent = `Original incident · ${demo.originalIncidentId}`;
+  get('focusDestination').textContent = focus.destination;
+  const values = {
+    focusStatus: statusLabel(focus.status), focusWait: format(focus.waitingMinutes),
+    focusDiversions: String(focus.originalDiversions), focusResponse: format(focus.observedResponseMinutes),
+    focusBase: format(calculation.baseWeight), focusFactor: format(calculation.agingFactor), focusWeight: format(calculation.effectiveWeight),
+    focusDecision: `${focus.action} · ${mechanismLabels[focus.mechanism]}`, focusStay: format(focus.stayCost), focusSwitch: format(focus.switchCost)
+  };
+  for (const [id, value] of Object.entries(values)) get(id).textContent = value;
+  get('focusFormula').textContent = `${format(calculation.effectiveWeight)} = ${format(calculation.baseWeight)} + ${format(calculation.agingFactor)} × ${format(calculation.waitingMinutes)}`;
+  get('focusCostTime').textContent = focus.decisionAt === null ? 'Waiting for the first candidate cost comparison.'
+    : `Destinations, formula and predicted costs: reassessment at T+${format(focus.decisionAt)} min. Elapsed wait and current destination update live.`;
+  get('focusReason').textContent = focus.reason;
+  get('focusReason').dataset.mechanism = focus.mechanism;
+  get('focusDecision').dataset.mechanism = focus.mechanism;
+  get('keyComparisonTime').textContent = `· minute ${demo.keyAt}`;
+  const comparisonRun = `${demo.runId}:${demo.example}:${demo.variant}`;
+  if (keyComparisonRun !== comparisonRun) get('keyComparisonCards').replaceChildren(...demo.keyComparison.map(result => {
+    const card = document.createElement('article');
+    card.className = 'demo-card' + (result.variant === demo.variant ? ' demo-current' : '');
+    const title = document.createElement('h4');
+    title.textContent = { original: 'Original · Without Aging', aging_only: 'Aging Only', full: 'Aging + Safeguards' }[result.variant];
+    const costs = document.createElement('p');
+    costs.textContent = `Weight ${format(result.weight)} · Stay ${format(result.stayCost)} · Switch ${format(result.switchCost)}`;
+    const outcome = document.createElement('strong');
+    outcome.textContent = `${result.action} · ${mechanismLabels[result.mechanism]}`;
+    outcome.dataset.mechanism = result.mechanism;
+    const detail = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Why this decision?';
+    const reason = document.createElement('p');
+    reason.textContent = result.reason;
+    detail.append(summary, reason);
+    card.append(title, costs, outcome, detail);
+    return card;
+  }));
+  keyComparisonRun = comparisonRun;
+  if (demo.comparison) {
+    get('starvationComparisonInfo').textContent = `${demo.exampleLabel}. All three rows are actual engine replays of identical inputs to minute ${demo.input.horizon}. Key decision: minute ${demo.keyAt}.`;
+    renderTable('starvationComparisonRows', demo.comparison, (row, result) => {
+      if (result.variant === demo.variant) row.className = 'demo-current';
+      cell(row, result.label);
+      cell(row, `${result.originalDiversions} / ${result.totalDiversions}`);
+      for (const key of ['waitingMinutes', 'observedResponseMinutes', 'keyWeight', 'stayCost', 'switchCost']) cell(row, format(result[key]));
+      cell(row, `${result.action} · ${result.keyOutcome} / ${result.finalOutcome}`);
+      cell(row, result.reason);
+    });
+  }
 }
 
 function renderScenarioInfo(state) {
@@ -76,10 +186,10 @@ function renderScenarioInfo(state) {
   if (manual) {
     const preset = state.config.manualPresets[state.manualScenario];
     get('manualScenarioDescription').textContent = guided
-      ? 'Guided reallocation demonstration using three ambulances.'
+      ? state.guided.kind === 'starvation' ? 'Guided starvation demonstration using one ambulance.' : 'Guided reallocation demonstration using three ambulances.'
       : preset.description;
     get('manualScenarioInstructions').textContent = guided
-      ? 'Watch the critical incident trigger a cost-based reassessment, then resume the simulation.'
+      ? state.guided.presentation ? 'Use Next Event to pause at each report, arrival and completion.' : state.guided.kind === 'starvation' ? 'Compare the original policy with aging, then resume to follow the calls.' : 'Watch the critical incident trigger a cost-based reassessment, then resume the simulation.'
       : preset.instructions;
     const { incidents } = state;
     const countPriority = priority => incidents.filter(incident => incident.priority === priority).length;
@@ -109,10 +219,10 @@ function renderSummary(state) {
     : state.simulationMode === 'manual'
       ? `Manual preset · ${config.manualPresets[state.manualScenario].label}`
       : `Seeded benchmark · ${config.scenarios[scenario]}`;
-  get('activeRun').textContent = `${runLabel} · ${config.strategies[strategy]}`;
-  get('runSimulationBtn').disabled = mode !== 'ready';
-  get('pauseSimulationBtn').disabled = mode !== 'running';
-  get('resumeSimulationBtn').disabled = mode !== 'paused';
+  get('activeRun').textContent = `${runLabel} · ${config.strategies[strategy]}${state.aging?.enabled ? ' · aging enabled' : ''}`;
+  get('runSimulationBtn').disabled = Boolean(state.guided?.presentation) || mode !== 'ready';
+  get('pauseSimulationBtn').disabled = Boolean(state.guided?.presentation) || mode !== 'running';
+  get('resumeSimulationBtn').disabled = Boolean(state.guided?.presentation) || mode !== 'paused';
   get('addIncidentBtn').disabled = !allowsManualEvents(state);
 }
 
@@ -164,22 +274,29 @@ function renderAmbulanceTable(state) {
   }, 'No ambulances', manual ? 4 : 3);
 }
 
-function renderIncidentTable({ incidents }) {
+function renderIncidentTable({ incidents, aging, guided }) {
+  get('agingIncidentHeading').hidden = !aging?.enabled;
   const tbody = get('incidentTableBody');
-  const signature = JSON.stringify(incidents);
+  const signature = JSON.stringify([incidents, aging?.enabled, guided?.originalIncidentId]);
   if (tbody.dataset.signature === signature) return;
   tbody.dataset.signature = signature;
   renderTable('incidentTableBody', incidents.slice().reverse(), (row, incident) => {
+    if (incident.id === guided?.originalIncidentId) row.className = 'original-incident-row';
     cell(row, incident.id);
     statusCell(row, incident.priority);
     statusCell(row, incident.status);
     cell(row, incident.assignedResourceId ?? '—');
     cell(row, incident.responseAt === null ? '—' : format(incident.responseAt - incident.arrivalTime));
-  }, 'No incidents reported', 5);
+    if (aging?.enabled) {
+      const s = incident.scheduling;
+      cell(row, s ? `${s.baseWeight} + ${s.agingFactor} × ${format(s.waitingMinutes)} = ${format(s.rawWeight)}${s.capped ? ` → ${format(s.effectiveWeight)} (capped)` : ''}${incident.responseAt !== null ? ' · reached' : ''}` : '—');
+    }
+  }, 'No incidents reported', aging?.enabled ? 6 : 5);
 }
 
 function allocationExplanation(event) {
   if (event.reassigned) return 'The cost comparison approved this assignment change.';
+  if (event.scheduling) return `This is the nearest free ambulance for the waiting call with the highest effective weight (${format(event.scheduling.effectiveWeight)}). Its medical priority stays ${statusLabel(event.priority)}.`;
   if (event.strategy === 'fcfs') return 'The oldest waiting call gets the first free ambulance in fleet order.';
   if (event.strategy === 'nearest') return 'This ambulance and call are the closest available pair.';
   return `This is the nearest free ambulance for the highest-priority waiting call (${statusLabel(event.priority)}).`;
@@ -192,10 +309,11 @@ function allocationMath(event) {
 function explainDecision(decision) {
   const { candidate, shouldReallocate } = decision;
   if (!candidate) return 'There is no eligible assignment change. Ambulances at a patient stay with that patient.';
+  if (decision.protection) return `Keep the assignments. ${decision.protection} The candidate costs ${format(decision.switchCost)} and staying costs ${format(decision.stayCost)}; the safeguard takes precedence over cost.`;
   if (!shouldReallocate) {
     return `Keep the assignments. The best switch costs ${format(decision.switchCost)} including the penalty, and staying costs ${format(decision.stayCost)}.`;
   }
-  const comparison = `Estimated weighted delay falls by ${format(decision.improvement)} after the penalty.`;
+  const comparison = `Estimated ${decision.aging ? 'aging-weighted' : 'weighted'} delay falls by ${format(decision.improvement)} after the penalty.`;
   if (candidate.replacementResourceId) {
     return `${candidate.replacementResourceId} takes over ${candidate.targetIncidentId}, freeing ${candidate.redirectedResourceId}. ${comparison}`;
   }
@@ -203,7 +321,15 @@ function explainDecision(decision) {
 }
 
 function renderDecision(state) {
-  const decision = state.lastDecision;
+  const decision = state.guided?.presentation ? state.guided.latestDecision ?? state.lastDecision : state.lastDecision;
+  get('agingExplanation').hidden = !state.aging?.enabled;
+  if (state.aging?.enabled) {
+    const safeguardText = state.aging.safeguards === false ? 'Additional starvation safeguards and weight caps are disabled; active patient service stays protected.' : `Non-critical weights are capped at ${state.aging.nonCriticalWeightCap}.`;
+    get('agingExplanation').textContent = `Older waiting calls gain ${state.aging.factor} weight per simulated minute from their original report. Medical priorities stay unchanged. ${safeguardText} Both plans use the same weights at the decision time; current weights appear in Incidents.`;
+  }
+  const agedDecision = Boolean(decision?.aging);
+  get('costWeightHeading').textContent = agedDecision ? 'Effective weight' : 'Weight';
+  for (const id of ['costBaseHeading', 'costWaitHeading', 'costFactorHeading']) get(id).hidden = !agedDecision;
   const allocations = (state.log ?? []).filter(event => event.type === 'allocation');
   const last = allocations.at(-1);
   get('allocationExplanation').textContent = last
@@ -221,9 +347,14 @@ function renderDecision(state) {
   get('switchCost').textContent = format(decision?.switchCost);
   get('decision').textContent = decision
     ? `T+${format(decision.at)} min · ${decision.triggers.join(', ')}. ${explainDecision(decision)}`
-    : state.strategy === 'dynamic' ? 'A critical call or a change in availability can trigger a reassessment.' : 'Cost reassessment is available in the dynamic strategy.';
+    : state.strategy === 'dynamic' ? state.aging?.enabled ? 'Any new call or availability change can trigger an aging-based reassessment.' : 'A critical call or a change in availability can trigger a reassessment.' : 'Cost reassessment is available in the dynamic strategy.';
 
   const details = get('costBreakdown');
+  if (state.guided?.presentation && details.dataset.demoRun !== String(state.guided.runId)) {
+    details.open = false;
+    get('incidentCostBreakdown').open = false;
+    details.dataset.demoRun = String(state.guided.runId);
+  }
   details.hidden = !decision?.forecasts?.stay.length || !state.config.priorityWeights;
   if (details.hidden) {
     details.open = false;
@@ -233,17 +364,19 @@ function renderDecision(state) {
   const signature = JSON.stringify(decision);
   if (signature === details.dataset.signature) return;
   details.dataset.signature = signature;
-  if (state.guided?.phase === 'review') details.open = true;
+  if (state.guided?.phase === 'review' && !state.guided.presentation) details.open = true;
 
   const { stay, switched } = decision.forecasts;
   const stayById = new Map(stay.map(entry => [entry.incidentId, entry]));
   const switchById = new Map((switched ?? []).map(entry => [entry.incidentId, entry]));
   const weights = state.config.priorityWeights;
   const outstanding = state.incidents.filter(incident =>
+    stayById.has(incident.id) || switchById.has(incident.id) ||
     ['PENDING', 'ASSIGNED', 'IN_SERVICE'].includes(incident.status)
   );
   const rows = outstanding.map(incident => {
-    const active = incident.status === 'IN_SERVICE';
+    // Keep every contribution to the saved decision even after that call arrives.
+    const active = incident.status === 'IN_SERVICE' && !stayById.has(incident.id);
     const observedResponse = active ? incident.responseAt - incident.arrivalTime : undefined;
     return {
       incidentId: incident.id,
@@ -255,7 +388,8 @@ function renderDecision(state) {
   });
   const weighted = (entry, weight) => entry ? format(entry.responseTime * weight) : '—';
   renderTable('costRows', rows, (row, incident) => {
-    const weight = weights[incident.priority];
+    const entry = incident.stay ?? incident.switched;
+    const weight = entry?.effectiveWeight ?? weights[incident.priority];
     cell(row, incident.incidentId + (incident.active ? ' · in service' : ''));
     cell(row, statusLabel(incident.priority));
     cell(row, weight);
@@ -263,6 +397,11 @@ function renderDecision(state) {
     cell(row, weighted(incident.stay, weight));
     cell(row, incident.switched ? format(incident.switched.responseTime) : '—');
     cell(row, weighted(incident.switched, weight));
+    if (agedDecision) {
+      cell(row, entry?.baseWeight ?? weights[incident.priority]);
+      cell(row, format(entry?.waitingMinutes));
+      cell(row, entry?.agingFactor ?? '—');
+    }
   });
   get('costMath').textContent = switched
     ? `Stay total ${format(decision.stayCost)}. Switch subtotal ${format(decision.switchCost - decision.switchingPenalty)} + ${format(decision.switchingPenalty)} penalty = ${format(decision.switchCost)}. Totals use unrounded values.`
@@ -308,6 +447,31 @@ function applySettings(state) {
     if (state[id] !== null) get(id).value = state[id];
   }
   if (state.manualScenario) get('manualScenario').value = state.manualScenario;
+  get('agingEnabled').checked = state.aging?.enabled ?? false;
+  get('agingFactor').value = state.aging?.factor ?? 0.1;
+  for (const [id, fallback] of [['nonCriticalWeightCap', 9], ['maxCriticalDelayIncrease', 2], ['maxDisplacements', 2]]) {
+    get(id).value = state.aging?.[id] ?? fallback;
+  }
+  renderAgingSettings();
+}
+
+function renderAgingSettings() {
+  const dynamic = get('strategy').value === 'dynamic';
+  get('agingEnabled').disabled = !dynamic;
+  if (!dynamic) get('agingEnabled').checked = false;
+  const enabled = get('agingEnabled').checked;
+  get('agingSettings').hidden = !enabled;
+  for (const id of ['agingFactor', 'nonCriticalWeightCap', 'maxCriticalDelayIncrease', 'maxDisplacements']) get(id).disabled = !enabled;
+}
+
+function selectedAging() {
+  return {
+    enabled: get('agingEnabled').checked,
+    factor: get('agingFactor').valueAsNumber,
+    nonCriticalWeightCap: get('nonCriticalWeightCap').valueAsNumber,
+    maxCriticalDelayIncrease: get('maxCriticalDelayIncrease').valueAsNumber,
+    maxDisplacements: get('maxDisplacements').valueAsNumber
+  };
 }
 
 function renderDashboard(state) {
@@ -383,7 +547,8 @@ async function send(command) {
     });
     renderDashboard(state);
     if (command.action === 'incident') updateMap?.clearSelection();
-    if (command.action === 'reset' || command.action === 'guided') applySettings(state);
+    if (['reset', 'guided', 'starvation-demo', 'starvation-start', 'starvation-replay', 'starvation-restart', 'starvation-exit'].includes(command.action)) applySettings(state);
+    if (command.action === 'starvation-exit') get('starvationVariant').value = 'original';
     get('notice').textContent = '';
   } catch (error) {
     get('notice').dataset.source = 'command';
@@ -440,8 +605,14 @@ function renderExperiments() {
 
 async function initializeExperiments() {
   loadingExperiments = true;
+  get('experimentSet').disabled = true;
   try {
-    experiments = await request('/api/experiments');
+    const aging = get('experimentSet').value === 'aging';
+    const endpoint = aging ? '/api/aging-experiments' : '/api/experiments';
+    experiments = await request(endpoint);
+    get('summaryExport').href = endpoint + '/summary.csv';
+    get('runsExport').href = endpoint + '/runs.csv';
+    get('agingExperimentNote').hidden = !aging;
     get('experimentInfo').textContent =
       `${experiments.runs} matched seeds per scenario · ${experiments.summary[0].horizonMinutes}-minute cutoff · mean across runs`;
     options('experimentScenario', experiments.scenarios);
@@ -449,9 +620,11 @@ async function initializeExperiments() {
     get('chartMetric').value = 'weightedDelay';
     renderExperiments();
   } catch {
+    get('experimentSet').value = experiments?.aging ? 'aging' : 'original';
     get('experimentInfo').textContent = 'Experiment results could not be loaded. Switch modes or refresh to retry.';
   } finally {
     loadingExperiments = false;
+    get('experimentSet').disabled = false;
   }
 }
 
@@ -466,6 +639,20 @@ for (const kind of ['manual', 'automatic']) {
   });
 }
 get('guidedDemoBtn').addEventListener('click', () => send({ action: 'guided' }));
+get('starvationBaselineBtn').addEventListener('click', () => send({ action: 'starvation-start',
+  example: get('starvationExample').value, variant: get('starvationVariant').value }));
+get('starvationNextBtn').addEventListener('click', () => send({ action: 'starvation-next' }));
+get('starvationNextInlineBtn').addEventListener('click', () => send({ action: 'starvation-next' }));
+get('starvationPlayBtn').addEventListener('click', () => send({ action: 'starvation-play' }));
+get('starvationPlayInlineBtn').addEventListener('click', () => send({ action: 'starvation-play' }));
+get('starvationOriginalBtn').addEventListener('click', () => send({ action: 'starvation-replay', variant: 'original' }));
+get('starvationAgingOnlyBtn').addEventListener('click', () => send({ action: 'starvation-replay', variant: 'aging_only' }));
+get('starvationAgingBtn').addEventListener('click', () => send({ action: 'starvation-replay', variant: 'full' }));
+get('starvationRestartBtn').addEventListener('click', () => send({ action: 'starvation-restart' }));
+get('starvationExitBtn').addEventListener('click', () => send({ action: 'starvation-exit' }));
+get('agingEnabled').addEventListener('change', renderAgingSettings);
+get('strategy').addEventListener('change', renderAgingSettings);
+get('experimentSet').addEventListener('change', initializeExperiments);
 get('settingsForm').addEventListener('submit', event => {
   event.preventDefault();
   send({
@@ -473,7 +660,8 @@ get('settingsForm').addEventListener('submit', event => {
     scenario: lastState?.simulationMode === 'automatic' ? get('scenario').value : undefined,
     manualScenario: lastState?.simulationMode === 'manual' ? get('manualScenario').value : undefined,
     strategy: get('strategy').value,
-    averageSpeed: get('averageSpeed').valueAsNumber, switchingPenalty: get('switchingPenalty').valueAsNumber
+    averageSpeed: get('averageSpeed').valueAsNumber, switchingPenalty: get('switchingPenalty').valueAsNumber,
+    aging: selectedAging()
   });
 });
 get('playback').addEventListener('change', event => send({ action: 'speed', speed: Number(event.target.value) }));
@@ -501,12 +689,16 @@ get('manualScenario').addEventListener('change', event => {
     action: 'reset', simulationMode: 'manual', manualScenario: event.target.value,
     strategy: get('strategy').value,
     averageSpeed: get('averageSpeed').valueAsNumber,
-    switchingPenalty: get('switchingPenalty').valueAsNumber
+    switchingPenalty: get('switchingPenalty').valueAsNumber,
+    aging: selectedAging()
   });
 });
 get('scenario').addEventListener('change', () => {
   if (lastState?.simulationMode === 'automatic') renderScenarioInfo(lastState);
 });
 get('chartMetric').addEventListener('change', renderExperiments);
-poll();
-setInterval(poll, 350);
+async function pollLoop() {
+  await poll();
+  setTimeout(pollLoop, lastState?.guided?.phase === 'playing' ? 80 : 350);
+}
+pollLoop();

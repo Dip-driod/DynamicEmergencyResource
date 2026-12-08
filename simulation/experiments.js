@@ -106,4 +106,4 @@ if (require.main === module) {
   console.log(`Wrote ${detail.length} runs and ${summary.length} summaries to results/.`);
 }
 
-module.exports = { runExperiments, measure, toCSV, METRICS };
+module.exports = { runExperiments, measure, toCSV, METRICS, mean, DEFAULT_RUNS, FIRST_SEED };

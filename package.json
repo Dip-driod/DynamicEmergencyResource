@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test simulation/test-*.js test/*.test.js",
-    "experiment": "node simulation/experiments.js"
+    "experiment": "node simulation/experiments.js",
+    "experiment:aging": "node simulation/aging-experiments.js"
   },
   "engines": {
     "node": ">=20"

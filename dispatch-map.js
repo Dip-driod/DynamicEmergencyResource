@@ -20,8 +20,11 @@ function createDispatchMap(center, selectLocation) {
   const unitLayer = L.layerGroup().addTo(map);
   const incidentLayer = L.layerGroup().addTo(map);
   const lineLayer = L.layerGroup().addTo(map);
+  const guideLayer = L.layerGroup().addTo(map);
   const colors = { CRITICAL: '#dc2626', HIGH: '#f97316', MEDIUM: '#facc15', LOW: '#22a06b' };
   const markers = { resources: new Map(), incidents: new Map(), lines: new Map() };
+  const guideMarkers = new Map();
+  let previousRoute = null;
   const point = item => [item.latitude, item.longitude];
   const pin = L.circleMarker(center, {
     radius: 10, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1
@@ -31,6 +34,11 @@ function createDispatchMap(center, selectLocation) {
   let resources = [];
   let incidents = [];
   let didInitialFit = false;
+  let demoRun = null;
+  let originalHalo = null;
+  let previousDestinations = new Map();
+  let changedDestinations = new Set();
+  let demoStep = null;
 
   function updateLocationControl(enabled) {
     if (canPickLocation === enabled) return;
@@ -125,6 +133,16 @@ function createDispatchMap(center, selectLocation) {
     return label;
   }
 
+  function ambulanceIcon(status) {
+    return L.divIcon({ className: `ambulance-marker ambulance-${status.toLowerCase()}`,
+      iconSize: [36, 36], iconAnchor: [18, 36],
+      html: '<svg viewBox="0 0 36 36" aria-hidden="true"><path class="ambulance-pointer" d="M13 28h10l-5 8z"/>' +
+        '<rect class="ambulance-body" x="1" y="3" width="34" height="25" rx="6"/>' +
+        '<path fill="white" d="M6 8h16v4h5l4 6v6H5V10zm17 6v5h5l-3-5z"/>' +
+        '<path fill="currentColor" d="M11 10h3v3h3v3h-3v3h-3v-3H8v-3h3z"/>' +
+        '<circle cx="10" cy="25" r="3" fill="#182a40"/><circle cx="26" cy="25" r="3" fill="#182a40"/></svg>' });
+  }
+
   function updateMap(state) {
     resources = state.resources;
     incidents = state.incidents;
@@ -133,7 +151,23 @@ function createDispatchMap(center, selectLocation) {
       didInitialFit = true;
     }
     const { simulationMode, mode, guided, lastDecision } = state;
-    updateLocationControl(simulationMode !== 'automatic' && guided?.phase !== 'setup' && mode !== 'finished');
+    const presentation = guided?.presentation;
+    if (presentation && demoRun !== guided.runId) {
+      fitPoints([...resources.map(point), ...guided.input.events.map(e => point(e.incident))]);
+      demoRun = guided.runId;
+      previousDestinations = new Map();
+    }
+    if (presentation && demoStep !== `${demoRun}:${guided.stepNumber}`) {
+      changedDestinations = new Set(resources.filter(r => previousDestinations.get(r.id) !== r.assignedIncidentId).map(r => r.id));
+      previousDestinations = new Map(resources.map(r => [r.id, r.assignedIncidentId]));
+      demoStep = `${demoRun}:${guided.stepNumber}`;
+    }
+    if (!presentation) {
+      demoRun = null;
+      demoStep = null;
+      changedDestinations.clear();
+    }
+    updateLocationControl(!presentation && simulationMode !== 'automatic' && guided?.phase !== 'setup' && mode !== 'finished');
     const highlighted = guided?.phase === 'review' && lastDecision?.shouldReallocate
       ? lastDecision.candidate.redirectedResourceId : null;
     const incidentById = new Map(incidents.map(incident => [incident.id, incident]));
@@ -148,8 +182,44 @@ function createDispatchMap(center, selectLocation) {
       leg => L.polyline(leg.route, { color: '#2563eb', weight: 3, dashArray: '7 7', interactive: false }),
       (line, leg) => {
         line.setLatLngs(leg.route);
-        line.setStyle({ color: leg.id === highlighted ? '#dc2626' : '#2563eb', weight: leg.id === highlighted ? 4 : 3 });
+        const changed = leg.id === highlighted || changedDestinations.has(leg.id);
+        line.setStyle({ color: changed ? '#dc2626' : '#2563eb', weight: changed ? 4 : 3 });
       });
+
+    const original = presentation && incidentById.get(guided.originalIncidentId);
+    if (original) {
+      if (!originalHalo) {
+        originalHalo = L.circleMarker(point(original), { radius: 13, weight: 3, color: '#b77900', fillOpacity: 0, interactive: false })
+          .bindTooltip('Original incident · ' + original.id, { permanent: true, direction: 'bottom', offset: [0, 14], className: 'original-label' })
+          .addTo(incidentLayer);
+      }
+      originalHalo.setLatLng(point(original));
+    } else if (originalHalo) {
+      incidentLayer.removeLayer(originalHalo);
+      originalHalo = null;
+    }
+
+    const newIncidents = presentation ? incidents.filter(i => guided.newIncidentIds?.includes(i.id)) : [];
+    update(newIncidents, guideMarkers, guideLayer,
+      incident => L.circleMarker(point(incident), { radius: 13, weight: 3, color: '#0891b2', fillOpacity: 0, interactive: false })
+        .bindTooltip(tooltip('New call · ' + incident.id), { permanent: true, direction: 'bottom', offset: [0, 14], className: 'new-call-label' }),
+      (marker, incident) => marker.setLatLng(point(incident)));
+    // This historical route is explicitly labelled and kept outside active
+    // assignment lines. It never changes the resource's geographical position.
+    const change = presentation && guided.reassessment;
+    const changedUnit = change && resources.find(r => r.id === change.resourceId);
+    const oldTarget = change && incidentById.get(change.beforeId);
+    if (change?.changed && oldTarget && changedUnit?.status === 'EN_ROUTE' && changedUnit.assignedIncidentId === change.afterId) {
+      const route = [point(change.position), point(oldTarget)];
+      if (!previousRoute) previousRoute = L.polyline(route, { color: '#64748b', weight: 2, dashArray: '3 9', interactive: false }).addTo(guideLayer);
+      previousRoute.setLatLngs(route);
+    } else if (previousRoute) {
+      guideLayer.removeLayer(previousRoute);
+      previousRoute = null;
+    }
+    if (presentation) status.textContent = guided.playback
+      ? `Following actual engine positions to minute ${guided.playback.target.toFixed(2)}. Playback pauses automatically.`
+      : guided.routeChange || 'Gold outline: original incident. Select Play to Next Event to follow the ambulance.';
 
     update(incidents, markers.incidents, incidentLayer,
       incident => L.circleMarker(point(incident), { radius: 8, weight: 2, color: '#fff' }).bindTooltip(''),
@@ -160,13 +230,14 @@ function createDispatchMap(center, selectLocation) {
       });
 
     update(resources, markers.resources, unitLayer,
-      resource => L.circleMarker(point(resource), { radius: 7, weight: 2, color: '#fff' })
-        .bindTooltip('', { permanent: true, direction: 'right', offset: [4, 0], className: 'unit-label' }),
+      resource => L.marker(point(resource), { icon: ambulanceIcon(resource.status), zIndexOffset: 1000, keyboard: true })
+        .bindTooltip('', { permanent: true, direction: 'right', offset: [20, -24], className: 'unit-label' }),
       (marker, resource) => {
         marker.setLatLng(point(resource));
-        const fillColor = resource.status === 'UNAVAILABLE' ? '#64748b' :
-          resource.status === 'AVAILABLE' ? '#007b85' : '#174cba';
-        marker.setStyle({ fillColor, fillOpacity: 1 });
+        if (marker.ambulanceStatus !== resource.status) {
+          marker.setIcon(ambulanceIcon(resource.status));
+          marker.ambulanceStatus = resource.status;
+        }
         const assignment = resource.assignedIncidentId ? ` → ${resource.assignedIncidentId}` : '';
         marker.setTooltipContent(tooltip(`${resource.id} · ${resource.status.replaceAll('_', ' ')}${assignment}`));
       });

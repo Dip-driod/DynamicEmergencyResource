@@ -123,7 +123,26 @@ function createGuidedScenario() {
   };
 }
 
+function createStarvationScenario() {
+  // Nearby critical calls repeatedly interrupt the SAME longer critical trip.
+  // Fixed inputs let the dashboard replay both policies without moving reports.
+  const resource = RESOURCES[0];
+  const reports = [
+    [0, 'STARVE-OLD', resource.longitude + 0.09],
+    ...Array.from({ length: 4 }, (_, index) =>
+      [1 + 2 * index, `STARVE-NEW-${index + 1}`, resource.longitude + 0.0058 * (index + 1)])
+  ];
+  return {
+    resources: [resource], horizon: 90, reviewAt: 5,
+    events: reports.map(([at, id, longitude]) => ({
+      at, type: 'incident', incident: {
+        id, priority: 'CRITICAL', latitude: resource.latitude, longitude, serviceDuration: 1
+      }
+    }))
+  };
+}
+
 module.exports = {
   CENTER, BOUNDS, MANUAL_BOUNDS, SCENARIOS, SCENARIO_DESCRIPTIONS, MANUAL_PRESETS,
-  createScenario, createManualScenario, createGuidedScenario
+  createScenario, createManualScenario, createGuidedScenario, createStarvationScenario
 };

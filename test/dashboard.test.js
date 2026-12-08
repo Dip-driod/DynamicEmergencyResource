@@ -31,6 +31,138 @@ function readScript(name) {
   return fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 }
 
+test('presentation renders real focus metrics, distinct reasons, a compact final comparison and restored manual controls', () => {
+  const { StarvationDemo } = require('../simulation/starvation-demo');
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const context = vm.createContext({ document: { getElementById: get, createElement: () => new Element() } });
+  const source = readScript('dashboard.js');
+  vm.runInContext(source.slice(0, source.indexOf('for (const [id, action]')), context);
+  for (const [example, variant, mechanism] of [['weight', 'aging_only', 'aging'], ['safeguard', 'full', 'safeguard']]) {
+    const demo = new StarvationDemo(example, variant);
+    while (demo.simulation.clock < 5) demo.next();
+    const render = () => {
+      context.state = { ...demo.simulation, guided: { ...demo.snapshot(), runId: example }, simulationMode: 'manual',
+        mode: 'paused', config: { priorityWeights: PRIORITY_WEIGHTS } };
+      vm.runInContext('renderMode(state); renderDecision(state); renderIncidentTable(state);', context);
+    };
+    render();
+    assert.equal(get('focusWeight').textContent, '10.50');
+    assert.equal(get('focusWait').textContent, '5.00');
+    assert.equal(get('focusDiversions').textContent, '2');
+    assert.equal(get('focusStay').textContent, demo.latestDecision.stayCost.toFixed(2));
+    assert.equal(get('focusSwitch').textContent, demo.latestDecision.switchCost.toFixed(2));
+    assert.equal(get('focusReason').dataset.mechanism, mechanism);
+    assert.equal(get('focusReason').textContent, demo.snapshot().focus.reason);
+    assert.equal(get('focusResponse').textContent, '—');
+    assert.equal(get('focusFormula').textContent, '10.50 = 10.00 + 0.10 × 5.00');
+    assert.equal(get('focusBefore').textContent, 'STARVE-OLD');
+    assert.equal(get('focusAfter').textContent, 'STARVE-OLD');
+    assert.match(get('focusCostTime').textContent, /T\+5.00/);
+    assert.match(get('focusStage').textContent, new RegExp(`Stage ${example === 'weight' ? 5 : 6}`));
+    assert.equal(get('keyComparisonCards').children.length, 3);
+    const cards = get('keyComparisonCards').children;
+    for (const [index, result] of demo.keyComparison.entries()) {
+      assert.match(cards[index].children[1].textContent, new RegExp(result.stayCost.toFixed(2)));
+      assert.equal(cards[index].children[2].dataset.mechanism, result.mechanism);
+    }
+    render();
+    assert.equal(get('keyComparisonCards').children[0], cards[0], 'polls retain expanded comparison explanations');
+    assert.equal(get('costBreakdown').open, false);
+    assert.equal(get('starvationComparison').hidden, true);
+    assert.equal(get('incidentForm').hidden, true);
+    assert.equal(get('settingsForm').hidden, true);
+    assert.equal(get('starvationNextBtn').disabled, false);
+    assert.equal(get('starvationPlayBtn').disabled, false);
+    demo.play(); demo.advancePlayback(0.5); render();
+    assert.equal(get('demoProgress').hidden, false);
+    assert.equal(get('starvationPlayBtn').disabled, true);
+    assert.equal(get('starvationNextBtn').disabled, false, 'instant stepping can skip playback');
+    assert.equal(get('focusFormula').textContent, '10.50 = 10.00 + 0.10 × 5.00');
+    const oldRow = get('incidentTableBody').rows.find(r => r.children[0].textContent === 'STARVE-OLD');
+    assert.equal(oldRow.className, 'original-incident-row');
+    while (!demo.comparison) demo.next();
+    render();
+    assert.equal(get('starvationComparison').hidden, false);
+    assert.equal(get('starvationNextBtn').disabled, true);
+    assert.equal(get('starvationComparisonRows').rows.length, 3);
+    for (const [index, row] of demo.comparison.entries()) {
+      const cells = get('starvationComparisonRows').rows[index].children;
+      assert.equal(cells[3].textContent, row.observedResponseMinutes.toFixed(2));
+      assert.equal(cells[5].textContent, row.stayCost.toFixed(2));
+      assert.equal(cells[6].textContent, row.switchCost.toFixed(2));
+      assert.equal(cells[8].textContent, row.reason);
+    }
+  }
+  context.state = { simulationMode: 'manual', mode: 'ready', guided: null };
+  vm.runInContext('renderMode(state);', context);
+  assert.equal(get('starvationFocus').hidden, true);
+  assert.equal(get('starvationComparison').hidden, true);
+  assert.equal(get('settingsForm').hidden, false);
+  assert.equal(get('incidentForm').hidden, false);
+  assert.equal(get('ordinaryPlayback').hidden, false);
+  assert.equal(get('starvationExitBtn').disabled, true);
+  assert.equal(get('starvationPlayBtn').disabled, true);
+  assert.equal(get('starvationKeyComparison').hidden, true);
+});
+
+test('dashboard explains aging, shows report-based weights and renders protected costs without claiming a diversion', () => {
+  const { createStarvationScenario } = require('../simulation/scenarios');
+  const { schedulingWeight } = require('../simulation/aging');
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    document: { getElementById: get, createElement: () => new Element() }
+  });
+  const source = readScript('dashboard.js');
+  vm.runInContext(source.slice(0, source.indexOf('for (const [id, action]')), context);
+  const sim = new Simulation({ ...createStarvationScenario(), aging: { enabled: true } });
+  sim.advanceTo(5);
+  context.state = {
+    ...sim, simulationMode: 'manual', mode: 'paused',
+    guided: { kind: 'starvation', phase: 'review', enabled: true },
+    incidents: sim.incidents.map(i => ({ ...i, scheduling: schedulingWeight(i, sim.clock, sim.aging) })),
+    config: { priorityWeights: PRIORITY_WEIGHTS }
+  };
+  vm.runInContext('renderMode(state); renderIncidentTable(state); renderDecision(state); applySettings(state);', context);
+  assert.equal(get('agingEnabled').checked, true);
+  assert.equal(get('agingSettings').hidden, false);
+  assert.equal(get('agingFactor').value, 0.1);
+  assert.equal(get('agingIncidentHeading').hidden, false);
+  const old = get('incidentTableBody').rows.find(row => row.children[0].textContent === 'STARVE-OLD');
+  assert.match(old.children[5].textContent, /10 \+ 0.1 × 5.00 = 10.50/);
+  assert.match(get('decision').textContent, /safeguard takes precedence/);
+  assert.match(get('agingExplanation').textContent, /same weights at the decision time/);
+  assert.match(get('starvationStatus').textContent, /two-diversion safeguard/);
+  assert.equal(get('costWeightHeading').textContent, 'Effective weight');
+  const row = get('costRows').rows.find(r => r.children[0].textContent === 'STARVE-OLD');
+  assert.equal(row.children.length, 10);
+  assert.equal(row.children[2].textContent, 10.5);
+  assert.equal(row.children[7].textContent, 10);
+  assert.equal(row.children[8].textContent, '5.00');
+  assert.equal(row.children[9].textContent, 0.1);
+  const forecast = sim.lastDecision.forecasts.stay.find(r => r.incidentId === 'STARVE-OLD');
+  assert.equal(row.children[4].textContent, (forecast.responseTime * 10.5).toFixed(2));
+  // Reloading a past decision after arrival must still show all its cost terms.
+  context.state.incidents[0].status = 'COMPLETED';
+  get('costBreakdown').dataset.signature = '';
+  vm.runInContext('renderDecision(state);', context);
+  assert.ok(get('costRows').rows.some(r => r.children[0].textContent === 'STARVE-OLD'));
+  context.state = { ...context.state, aging: { ...sim.aging, enabled: false }, lastDecision: null };
+  vm.runInContext('renderIncidentTable(state); renderDecision(state); applySettings(state);', context);
+  assert.equal(get('agingEnabled').checked, false);
+  assert.equal(get('agingSettings').hidden, true);
+  assert.equal(get('agingExplanation').hidden, true);
+  assert.equal(get('agingIncidentHeading').hidden, true);
+  assert.equal(get('incidentTableBody').rows[0].children.length, 5);
+});
+
 test('scenario controls describe manual presets and automatic benchmark scenarios', () => {
   const elements = new Map();
   const get = id => {
@@ -198,6 +330,7 @@ test('map updates the same assignment line on movement, diversion and breakdown'
     bindTooltip() { return this; }
     setTooltipContent() { return this; }
     setStyle() { return this; }
+    setIcon() { return this; }
     setLatLng(point) { this.points = point; return this; }
     setLatLngs(points) { this.points = points; return this; }
     invalidateSize() { return this; }
@@ -223,6 +356,7 @@ test('map updates the same assignment line on movement, diversion and breakdown'
     window: { L: true },
     L: {
       map: () => (map = new Layer()), tileLayer: () => new Layer(), layerGroup: () => new Layer(),
+      marker: point => new Layer(point), divIcon: options => options,
       circleMarker: point => {
         const marker = new Layer(point);
         circles.push(marker);

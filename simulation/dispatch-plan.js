@@ -1,6 +1,7 @@
 const { getPriorityValue } = require('./allocation');
 const { evaluateReallocation } = require('./reallocation');
 const { travelMinutes, predictRelease, estimateResponseMinutes } = require('./response-time');
+const { schedulingWeight, compareAgedIncidents, reallocationProtection } = require('./aging');
 
 function byArrival(a, b) {
   return a.arrivalTime - b.arrivalTime;
@@ -10,7 +11,7 @@ function byPriority(a, b) {
   return getPriorityValue(b.priority) - getPriorityValue(a.priority) || byArrival(a, b);
 }
 
-function forecast(simulation, change) {
+function forecast(simulation, change, weights) {
   const { clock, resources, incidents, averageSpeed, forecastMinutes } = simulation;
   const responses = [];
 
@@ -18,6 +19,7 @@ function forecast(simulation, change) {
     responses.push({
       incidentId: incident.id,
       priority: incident.priority,
+      ...(weights ? weights.get(incident.id) : {}),
       responseTime: clock - incident.arrivalTime + Math.min(remainingMinutes, forecastMinutes)
     });
   }
@@ -46,7 +48,7 @@ function forecast(simulation, change) {
 
   const queue = incidents.filter(incident =>
     (incident.status === 'PENDING' || incident === displaced) && incident !== change?.target
-  ).sort(byPriority);
+  ).sort(weights ? (a, b) => compareAgedIncidents(a, b, weights) : byPriority);
   for (const incident of queue) {
     // The priority dispatcher works at each release time and chooses the closest
     // unit among those free at that time.
@@ -72,14 +74,26 @@ function forecast(simulation, change) {
 
 function planReallocation(simulation) {
   const { incidents, resources, switchingPenalty } = simulation;
-  const stay = forecast(simulation);
-  const pending = incidents.filter(incident => incident.status === 'PENDING').sort(byPriority);
+  // Freeze one weight per incident at decision time for BOTH counterfactual plans.
+  const weights = simulation.aging.enabled
+    ? new Map(incidents.map(i => [i.id, schedulingWeight(i, simulation.clock, simulation.aging)])) : null;
+  const stay = forecast(simulation, undefined, weights);
+  const pending = incidents.filter(incident => incident.status === 'PENDING')
+    .sort(weights ? (a, b) => compareAgedIncidents(a, b, weights) : byPriority);
   const enRoute = resources.filter(resource => resource.status === 'EN_ROUTE');
   let best = null;
+  let blocked = null;
 
   function consider(change) {
-    const switched = forecast(simulation, change);
+    const switched = forecast(simulation, change, weights);
     const result = evaluateReallocation(stay, switched, switchingPenalty);
+    const protection = reallocationProtection(simulation, change, stay, switched);
+    if (protection) {
+      if (!blocked || result.switchCost < blocked.switchCost) {
+        blocked = { ...result, shouldReallocate: false, protection, change, forecasts: { stay, switched } };
+      }
+      return;
+    }
     if (!best || result.switchCost < best.switchCost) {
       best = { ...result, change, forecasts: { stay, switched } };
     }
@@ -91,7 +105,7 @@ function planReallocation(simulation) {
       consider({ redirected, replacement, target: simulation.incidentById(redirected.assignedIncidentId) });
     }
   }
-  return best ?? {
+  return best ?? blocked ?? {
     ...evaluateReallocation(stay, stay, switchingPenalty),
     forecasts: { stay, switched: null },
     switchCost: null,

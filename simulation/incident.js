@@ -18,6 +18,7 @@ class Incident {
     this.assignedResourceId = null;
     this.responseAt = null;
     this.completionTime = null;
+    this.displacementCount = 0;
   }
 }
 

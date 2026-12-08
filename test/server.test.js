@@ -19,6 +19,197 @@ function post(base, action, details) {
   });
 }
 
+test('presentation controls step deterministically, lock inputs, replay matched configurations and restore ordinary manual mode', async t => {
+  const base = await startServer(t);
+  const command = async (action, details) => {
+    const response = await post(base, action, details);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  for (const example of ['weight', 'safeguard']) {
+    let state = await command('starvation-start', { example });
+    const input = state.guided.input;
+    assert.equal(state.mode, 'paused');
+    assert.equal(state.clock, 0);
+    assert.equal(state.incidents.length, 1);
+    assert.equal(state.guided.variant, 'original');
+    assert.equal(state.aging.enabled, false);
+    await delay(120);
+    assert.equal((await fetch(base + '/api/state').then(r => r.json())).clock, 0);
+    for (const action of ['incident', 'availability', 'resume', 'speed', 'guided']) {
+      assert.equal((await post(base, action)).status, 400);
+    }
+    for (const variant of ['original', 'aging_only', 'full']) {
+      if (variant !== 'original') state = await command('starvation-replay', { variant });
+      assert.equal(state.guided.variant, variant);
+      assert.deepEqual(state.guided.input, input);
+      assert.equal(state.clock, 0);
+      assert.equal(state.aging.safeguards, variant === 'full');
+      let steps = 0;
+      while (state.guided.phase !== 'complete') {
+        const before = state.clock;
+        state = await command('starvation-next');
+        assert.equal(state.mode, 'paused');
+        assert.ok(state.clock > before);
+        assert.ok(++steps < 30);
+        const assigned = state.resources.filter(r => r.assignedIncidentId);
+        assert.equal(new Set(assigned.map(r => r.assignedIncidentId)).size, assigned.length);
+        for (const r of assigned) assert.equal(state.incidents.find(i => i.id === r.assignedIncidentId).assignedResourceId, r.id);
+      }
+      assert.equal(state.guided.comparison.length, 3);
+      assert.equal(state.clock, input.horizon);
+      assert.equal((await post(base, 'starvation-next')).status, 400);
+    }
+    state = await command('starvation-restart');
+    assert.equal(state.guided.variant, 'full');
+    assert.equal(state.clock, 0);
+    assert.equal(state.guided.comparison, null);
+    assert.deepEqual(state.guided.input, input);
+    state = await command('starvation-exit');
+    assert.equal(state.guided, null);
+    assert.equal(state.simulationMode, 'manual');
+    assert.equal(state.mode, 'ready');
+    assert.equal(state.aging.enabled, false);
+    assert.equal(state.resources.length, 3);
+    assert.ok(state.resources.every(r => r.status === 'AVAILABLE'));
+    assert.deepEqual(state.incidents, []);
+  }
+  let state = await command('incident', { priority: 'CRITICAL', latitude: 26.17, longitude: 91.75, serviceDuration: 8 });
+  assert.equal(state.incidents[0].id, 'MAN-001');
+  state = await command('availability', { resourceId: 'AMB-303', available: false });
+  assert.equal(state.resources.find(r => r.id === 'AMB-303').status, 'UNAVAILABLE');
+  state = await command('availability', { resourceId: 'AMB-303', available: true });
+  assert.notEqual(state.resources.find(r => r.id === 'AMB-303').status, 'UNAVAILABLE');
+});
+
+test('presentation rejects invalid configurations and does not change automatic simulation controls', async t => {
+  const base = await startServer(t);
+  for (const details of [{ example: 'missing' }, { variant: 'missing' }]) {
+    assert.equal((await post(base, 'starvation-start', details)).status, 400);
+  }
+  for (const action of ['starvation-next', 'starvation-replay', 'starvation-restart', 'starvation-exit']) {
+    assert.equal((await post(base, action)).status, 400);
+  }
+  await post(base, 'reset', { simulationMode: 'automatic', scenario: 'high' });
+  assert.equal((await post(base, 'starvation-start')).status, 400);
+  const state = await fetch(base + '/api/state').then(r => r.json());
+  assert.equal(state.simulationMode, 'automatic');
+  assert.equal(state.scenario, 'high');
+  assert.equal(state.guided, null);
+  assert.equal(Object.keys(state.config.strategies).length, 4);
+  assert.equal(Object.keys(state.config.scenarios).length, 4);
+});
+
+for (const enabled of [false, true]) {
+  test(`Manual Demo API: three servicing critical calls then three pending critical calls, aging ${enabled}`, async t => {
+    const { TRANSFER_LOCATIONS, assertAssignments, assertAssignmentHistory } = require('./helpers/assignment-fixture');
+    const base = await startServer(t);
+    const command = async (action, details) => {
+      const response = await post(base, action, details);
+      assert.equal(response.status, 200);
+      const state = await response.json();
+      assertAssignments(state);
+      return state;
+    };
+    for (const durations of [[8, 8, 8], [12, 5, 12]]) {
+      const initial = await command('reset', { simulationMode: 'manual', aging: { enabled } });
+      for (const [index, r] of initial.resources.entries()) {
+        await command('incident', { priority: 'CRITICAL', latitude: r.latitude, longitude: r.longitude,
+          serviceDuration: durations[index] });
+      }
+      await command('speed', { speed: 1 });
+      await command('start');
+      await waitForState(base, state => state.clock >= 0.05);
+      const servicing = await command('pause');
+      assert.ok(servicing.resources.every(r => r.status === 'SERVICING'));
+      for (const [latitude, longitude] of TRANSFER_LOCATIONS) {
+        const state = await command('incident', { priority: 'CRITICAL', latitude, longitude, serviceDuration: 8 });
+        assert.ok(state.resources.every(r => r.status === 'SERVICING'));
+        assert.deepEqual(state.resources.map(r => [r.id, r.assignedIncidentId, r.serviceEndsAt]),
+          servicing.resources.map(r => [r.id, r.assignedIncidentId, r.serviceEndsAt]));
+        assert.ok(state.incidents.slice(3).every(i => i.status === 'PENDING'));
+      }
+      await command('speed', { speed: 30 });
+      await command('resume');
+      const completed = await waitForState(base, state => {
+        assertAssignments(state);
+        return state.incidents.every(i => i.status === 'COMPLETED');
+      }, 6500);
+      assert.deepEqual(completed.incidents.map(i => i.id), ['MAN-001', 'MAN-002', 'MAN-003', 'MAN-004', 'MAN-005', 'MAN-006']);
+      assertAssignmentHistory(completed.log);
+      await command('pause');
+    }
+  });
+}
+
+test('aging settings are opt-in, validated, exposed in state, and usable in both modes', async t => {
+  const base = await startServer(t);
+  const initial = await fetch(base + '/api/state').then(r => r.json());
+  assert.equal(initial.aging.enabled, false);
+  assert.equal(initial.aging.factor, 0.1);
+  for (const simulationMode of ['manual', 'automatic']) {
+    const response = await post(base, 'reset', { simulationMode, aging: {
+      enabled: true, factor: 0.25, nonCriticalWeightCap: 8, maxCriticalDelayIncrease: 1, maxDisplacements: 1
+    } });
+    assert.equal(response.status, 200);
+    const state = await response.json();
+    assert.equal(state.aging.enabled, true);
+    assert.equal(state.aging.factor, 0.25);
+    assert.equal(state.simulationMode, simulationMode);
+  }
+  for (const aging of [{ enabled: true, factor: -1 }, { enabled: true, nonCriticalWeightCap: 11 }, null]) {
+    assert.equal((await post(base, 'reset', { aging })).status, 400);
+  }
+  assert.equal((await post(base, 'reset', { strategy: 'fcfs', aging: { enabled: true } })).status, 400);
+  const reset = await post(base, 'reset', { simulationMode: 'manual' }).then(r => r.json());
+  assert.equal(reset.aging.enabled, false);
+  assert.equal(reset.incidents.length, 0);
+});
+
+test('starvation guide replays identical reports and exposes the safeguard and decision weights', async t => {
+  const base = await startServer(t);
+  const before = await post(base, 'starvation-demo', { enabled: false }).then(r => r.json());
+  const after = await post(base, 'starvation-demo', { enabled: true }).then(r => r.json());
+  assert.equal(before.mode, 'paused');
+  assert.equal(after.mode, 'paused');
+  assert.equal(before.clock, 5);
+  assert.equal(after.clock, 5);
+  const reports = state => state.incidents.map(i => [i.id, i.priority, i.arrivalTime, i.latitude, i.longitude, i.serviceDuration]);
+  assert.deepEqual(reports(before), reports(after));
+  assert.equal(before.incidents[0].displacementCount, 3);
+  assert.equal(before.incidents[0].status, 'PENDING');
+  assert.equal(after.incidents[0].displacementCount, 2);
+  assert.equal(after.incidents[0].status, 'ASSIGNED');
+  assert.equal(after.incidents[0].scheduling.baseWeight, 10);
+  assert.equal(after.incidents[0].scheduling.waitingMinutes, 5);
+  assert.equal(after.incidents[0].scheduling.effectiveWeight, 10.5);
+  assert.equal(after.lastDecision.shouldReallocate, false);
+  assert.match(after.lastDecision.protection, /limit of 2/);
+  const resumed = await post(base, 'resume').then(r => r.json());
+  assert.equal(resumed.mode, 'running');
+  assert.equal(resumed.guided.phase, 'follow-through');
+  const manual = await post(base, 'reset', { simulationMode: 'manual' }).then(r => r.json());
+  assert.equal(manual.guided, null);
+  assert.equal(manual.resources.length, 3);
+});
+
+test('aging experiment API exports separate reproducible CSVs and preserves original downloads', async t => {
+  const base = await startServer(t);
+  const { runAgingExperiments } = require('../simulation/aging-experiments');
+  const expected = runAgingExperiments();
+  const result = await fetch(base + '/api/aging-experiments').then(r => r.json());
+  assert.deepEqual(result.summary, expected.summary);
+  assert.equal(result.runs, 30);
+  assert.equal(result.aging.factor, 0.1);
+  for (const [suffix, rows] of [['runs', expected.detail], ['summary', expected.summary]]) {
+    const csv = await fetch(base + `/api/aging-experiments/${suffix}.csv`);
+    assert.match(csv.headers.get('content-disposition'), /aging-comparison-/);
+    assert.equal(await csv.text(), toCSV(rows));
+  }
+  const original = await fetch(base + '/api/experiments/runs.csv');
+  assert.equal(await original.text(), toCSV(runExperiments().detail));
+});
+
 test('HTTP controls publish the engine state and pause the clock', async t => {
   const base = await startServer(t);
   const command = async (action, details) => {
@@ -279,4 +470,55 @@ test('one-click guide assigns all three ambulances, then pauses on the real cost
   const reset = await post(base, 'reset').then(response => response.json());
   assert.deepEqual(reset.incidents, []);
   assert.equal(reset.guided, null);
+});
+
+test('guided playback exposes moving engine positions, pauses at exactly one event and matches immediate stepping', async t => {
+  const base = await startServer(t);
+  for (const variant of ['original', 'aging_only', 'full']) {
+    await post(base, 'starvation-start', { example: 'weight', variant });
+    const immediate = await post(base, 'starvation-next').then(r => r.json());
+    const initial = await post(base, 'starvation-restart').then(r => r.json());
+    const playing = await post(base, 'starvation-play').then(r => r.json());
+    assert.equal(playing.guided.phase, 'playing');
+    assert.equal(playing.mode, 'running');
+    assert.equal((await post(base, 'starvation-play')).status, 400);
+    const moving = await waitForState(base, state => state.clock > 0.05);
+    assert.ok(moving.clock < 1);
+    assert.equal(moving.incidents.length, 1);
+    assert.ok(moving.resources[0].longitude > initial.resources[0].longitude);
+    const paused = await waitForState(base, state => state.guided.phase === 'review', 5500);
+    assert.equal(paused.mode, 'paused');
+    assert.equal(paused.clock, 1);
+    assert.equal(paused.guided.stepNumber, 1);
+    for (const key of ['resources', 'incidents', 'lastDecision', 'log']) assert.deepEqual(paused[key], immediate[key]);
+    await delay(100);
+    assert.equal((await fetch(base + '/api/state').then(r => r.json())).clock, 1);
+  }
+});
+
+test('Next Event can skip playback; replay and exit cancel it and restore manual controls', async t => {
+  const base = await startServer(t);
+  await post(base, 'starvation-start');
+  const immediate = await post(base, 'starvation-next').then(r => r.json());
+  await post(base, 'starvation-restart');
+  await post(base, 'starvation-play');
+  await delay(70);
+  const skipped = await post(base, 'starvation-next').then(r => r.json());
+  assert.equal(skipped.mode, 'paused');
+  assert.deepEqual(skipped.resources, immediate.resources);
+  assert.deepEqual(skipped.log, immediate.log);
+  await post(base, 'starvation-play');
+  const replay = await post(base, 'starvation-replay', { variant: 'aging_only' }).then(r => r.json());
+  assert.equal(replay.guided.playback, null);
+  assert.equal(replay.clock, 0);
+  await post(base, 'starvation-play');
+  await post(base, 'starvation-exit');
+  await delay(150);
+  const normal = await fetch(base + '/api/state').then(r => r.json());
+  assert.equal(normal.clock, 0);
+  assert.equal(normal.guided, null);
+  assert.equal(normal.mode, 'ready');
+  assert.equal(normal.incidents.length, 0);
+  assert.equal(normal.aging.enabled, false);
+  assert.equal((await post(base, 'incident', { priority: 'CRITICAL', latitude: 26.18, longitude: 91.74, serviceDuration: 8 })).status, 200);
 });

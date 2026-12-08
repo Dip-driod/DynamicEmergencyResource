@@ -20,7 +20,7 @@ function calculateWeightedDelay(priority, responseTime) {
 function calculateStayCost(assignments) {
   return assignments.reduce(
     (totalCost, assignment) => totalCost
-      + calculateWeightedDelay(assignment.priority, assignment.responseTime),
+      + (assignment.effectiveWeight ?? getPriorityWeight(assignment.priority)) * assignment.responseTime,
     0
   );
 }
@@ -32,7 +32,7 @@ function calculateSwitchCost(
 ) {
   return assignments.reduce(
     (totalCost, assignment) => totalCost
-      + calculateWeightedDelay(assignment.priority, assignment.responseTime),
+      + (assignment.effectiveWeight ?? getPriorityWeight(assignment.priority)) * assignment.responseTime,
     switchingPenalty
   );
 }

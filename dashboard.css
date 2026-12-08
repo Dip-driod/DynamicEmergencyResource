@@ -181,3 +181,73 @@ tbody tr:hover { background: #f7faff; }
 #costBreakdown > h3 { margin-top: 12px; }
 #incidentCostBreakdown { margin-top: 10px; }
 #costMath { margin-top: 7px; }
+.toggle { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; color: var(--ink); }
+.toggle input { width: 17px; min-height: 17px; height: 17px; accent-color: var(--blue); }
+#agingSettings { margin: 8px 0 12px; padding: 10px; background: #f4f8fd; border-radius: 7px; }
+.aging-safeguards { margin-top: 8px; font-size: .8rem; }
+.aging-safeguards summary { cursor: pointer; margin-bottom: 6px; }
+#agingExplanation { margin-top: 8px; }
+.dynamic_aging .chart-track div { background: #137b65; }
+.starvation-guide { border-left: 4px solid #b77900; background: #fffdf5; }
+.starvation-guide > div:first-child, .starvation-guide > .toolbar, .starvation-guide > p { width: 100%; }
+.demo-selectors label { flex: 1; min-width: min(260px, 100%); }
+.demo-stage { color: #173660; font-size: .86rem; font-weight: 700; }
+.demo-focus { padding: 12px 16px; border-top: 2px solid #d4a63a; background: #fffdf5; }
+.controls .demo-focus { margin-top: 10px; padding: 10px; border-radius: 6px; }
+.controls .demo-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.demo-destination { font-size: .85rem; margin-top: 4px; font-weight: 650; }
+.demo-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
+.demo-metrics div { padding: 6px 8px; border: 1px solid #e8dfc9; border-radius: 6px; background: #fff; }
+.demo-metrics dt { font-size: .71rem; color: var(--muted); }
+.demo-metrics dd { margin: 2px 0 0; font-size: .86rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.demo-reason { margin: 8px 0 4px; font-size: .88rem; }
+.demo-focus a { font-size: .82rem; }
+.demo-comparison { margin-bottom: 16px; }
+.demo-comparison td:last-child { min-width: 260px; max-width: 360px; white-space: normal; }
+.demo-current { background: #edf5ff; }
+.original-incident-row { background: #fff5d5; box-shadow: inset 4px 0 #b77900; }
+.leaflet-tooltip.original-label { color: #704700; font-weight: 700; border-color: #d4a63a; }
+.leaflet-tooltip.new-call-label { color: #08718a; border-color: #0891b2; font-weight: 700; }
+.ambulance-marker { color: #2563eb; background: none; border: 0; filter: drop-shadow(0 2px 2px #152a4040); }
+.ambulance-marker svg { display: block; width: 36px; height: 36px; }
+.ambulance-body { fill: currentColor; stroke: white; stroke-width: 2; }
+.ambulance-pointer { fill: currentColor; }
+.ambulance-available { color: #007b85; }
+.ambulance-en_route { color: #2563eb; }
+.ambulance-servicing { color: #7c3aed; }
+.ambulance-unavailable { color: #64748b; }
+.legend .unit-available::before { background: #007b85; }
+.legend .unit-en-route::before { background: #2563eb; }
+.legend .unit-servicing::before { background: #7c3aed; }
+.legend .unit-unavailable::before { background: #64748b; }
+.demo-step-controls { margin: 10px 0; }
+#demoProgress { width: 100%; height: 5px; accent-color: var(--blue); margin-bottom: 8px; }
+.demo-destinations { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 4px; }
+.demo-destinations dt { font-size: .7rem; color: var(--muted); }
+.demo-destinations dd { margin: 3px 0; font-size: .83rem; font-weight: 700; overflow-wrap: anywhere; }
+.demo-direction { font-size: .76rem; margin: 4px 0 10px; }
+.demo-direction[data-changed="true"] { color: #ad2525; font-weight: 650; }
+.demo-formula { display: grid; gap: 4px; padding: 8px; border-radius: 6px; background: #f0f4fa; font-size: .72rem; }
+.demo-formula strong { font-size: .9rem; font-variant-numeric: tabular-nums; }
+.demo-costs dd { font-size: 1.1rem; }
+.demo-decision { display: block; font-size: .86rem; }
+[data-mechanism="aging"] { color: #086659; }
+[data-mechanism="safeguard"] { color: #6839a5; }
+.demo-key-comparison { border-top: 1px solid var(--line); padding: 12px 16px; }
+.demo-key-comparison h3 { font-size: .92rem; }
+.demo-key-comparison h3 span { font-weight: 400; }
+.demo-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.demo-card { padding: 10px; border: 1px solid #d8e1ef; border-radius: 7px; font-size: .75rem; }
+.demo-card h4 { margin: 0 0 6px; font-size: .8rem; }
+.demo-card p { margin: 5px 0; font-variant-numeric: tabular-nums; }
+.demo-card strong { display: block; margin: 6px 0; }
+.demo-card summary, .demo-comparison summary { cursor: pointer; }
+.demo-card details { margin-top: 6px; }
+.demo-comparison summary { font-weight: 650; }
+@media (max-width: 540px) {
+  .demo-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .starvation-guide .toolbar button { flex: 1 1 140px; }
+  .demo-cards { gap: 4px; }
+  .demo-card { padding: 7px; font-size: .68rem; overflow-wrap: anywhere; }
+  .demo-card h4 { font-size: .73rem; }
+}

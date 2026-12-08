@@ -3,11 +3,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Simulation, STRATEGIES, DEFAULT_AVERAGE_SPEED } = require('./simulation/simulation');
 const { DEFAULT_SWITCHING_PENALTY, PRIORITY_WEIGHTS } = require('./simulation/reallocation');
+const { schedulingWeight } = require('./simulation/aging');
 const {
   BOUNDS, CENTER, MANUAL_BOUNDS, SCENARIOS, SCENARIO_DESCRIPTIONS, MANUAL_PRESETS,
-  createScenario, createManualScenario, createGuidedScenario
+  createScenario, createManualScenario, createGuidedScenario, createStarvationScenario
 } = require('./simulation/scenarios');
 const { runExperiments, toCSV, METRICS } = require('./simulation/experiments');
+const { runAgingExperiments, AGING_VARIANTS, AGING_METRICS } = require('./simulation/aging-experiments');
+const { StarvationDemo } = require('./simulation/starvation-demo');
 
 const ASSETS = {
   '/': ['dashboard.html', 'text/html; charset=utf-8'],
@@ -66,16 +69,19 @@ function createServer() {
   let mode;
   let simulationMode = 'manual';
   let guided = null;
+  let presentation = null;
+  let presentationRun = 0;
   let speed = 1;
   let manualId;
   let lastTick = performance.now();
   let experiments;
+  let agingExperiments;
 
   function reset({
     scenario: name, simulationMode: kind = name === undefined ? simulationMode : 'automatic',
     manualScenario: selectedManualScenario,
     strategy = 'dynamic',
-    averageSpeed = DEFAULT_AVERAGE_SPEED, switchingPenalty = DEFAULT_SWITCHING_PENALTY
+    averageSpeed = DEFAULT_AVERAGE_SPEED, switchingPenalty = DEFAULT_SWITCHING_PENALTY, aging = {}
   } = {}) {
     checkNumber(averageSpeed, 5, 120, 'Average ambulance speed');
     checkNumber(switchingPenalty, 0, 1000, 'Switching penalty');
@@ -84,12 +90,13 @@ function createServer() {
     const manualSelection = selectedManualScenario ?? manualScenario;
     if (!Object.hasOwn(MANUAL_PRESETS, manualSelection)) throw new RangeError('Choose a manual demonstration preset.');
     const config = kind === 'automatic' ? createScenario(selected, DEMO_SEED) : createManualScenario(manualSelection);
-    simulation = new Simulation({ ...config, strategy, averageSpeed, switchingPenalty });
+    simulation = new Simulation({ ...config, strategy, averageSpeed, switchingPenalty, aging });
     simulationMode = kind;
     scenario = kind === 'automatic' ? selected : null;
     manualScenario = manualSelection;
     scenarioInfo = kind === 'automatic' ? scenarioDetails[selected] : null;
     guided = null;
+    presentation = null;
     horizon = config.horizon;
     mode = 'ready';
     manualId = 0;
@@ -97,7 +104,10 @@ function createServer() {
 
   function tick() {
     const now = performance.now();
-    if (mode === 'running') {
+    if (presentation?.playback) {
+      presentation.advancePlayback((now - lastTick) / 1000);
+      if (!presentation.playback) mode = 'paused';
+    } else if (mode === 'running') {
       const guidePause = guided?.phase === 'setup';
       const limit = guidePause ? guided.criticalAt : horizon;
       const tickSpeed = guidePause ? 0.5 : speed;
@@ -113,11 +123,15 @@ function createServer() {
   }
 
   function state() {
-    const { clock, resources, incidents, strategy, averageSpeed, switchingPenalty, lastDecision, log } = simulation;
+    const { clock, resources, incidents, strategy, averageSpeed, switchingPenalty, lastDecision, log } =
+      presentation?.viewSimulation() ?? simulation;
     return {
-      mode, simulationMode, guided, clock, horizon, speed, scenario, scenarioInfo, manualScenario,
-      strategy, averageSpeed, switchingPenalty, lastDecision,
-      resources, incidents, log: log.slice(-80),
+      mode, simulationMode, guided: presentation ? { ...presentation.snapshot(), runId: presentationRun } : guided,
+      clock, horizon, speed, scenario, scenarioInfo, manualScenario,
+      strategy, averageSpeed, switchingPenalty, lastDecision, aging: simulation.aging,
+      resources, incidents: simulation.aging.enabled
+        ? incidents.map(i => ({ ...i, scheduling: schedulingWeight(i, clock, simulation.aging) })) : incidents,
+      log: log.slice(-80),
       config: {
         strategies: STRATEGIES, scenarios: SCENARIOS, scenarioDetails, manualPresets: MANUAL_PRESETS,
         center: CENTER, bounds: BOUNDS,
@@ -134,6 +148,10 @@ function createServer() {
 
   function command(body) {
     tick();
+    if (presentation && !['starvation-start', 'starvation-next', 'starvation-play', 'starvation-replay',
+      'starvation-restart', 'starvation-exit', 'reset'].includes(body.action)) {
+      throw new RangeError('Use Next Event or exit the guided demo to restore ordinary manual controls.');
+    }
     switch (body.action) {
       case 'reset':
         reset(body);
@@ -150,6 +168,55 @@ function createServer() {
         mode = 'running';
         break;
       }
+      case 'starvation-demo': {
+        if (simulationMode !== 'manual') throw new RangeError('The starvation demo requires Manual Demo Mode.');
+        if (typeof body.enabled !== 'boolean') throw new RangeError('Choose a starvation demo policy.');
+        const config = createStarvationScenario();
+        simulation = new Simulation({ ...config, aging: { enabled: body.enabled } });
+        simulation.advanceTo(config.reviewAt);
+        scenario = null;
+        scenarioInfo = null;
+        manualScenario = 'custom';
+        horizon = config.horizon;
+        guided = { kind: 'starvation', phase: 'review', enabled: body.enabled, reviewAt: config.reviewAt };
+        manualId = 0;
+        mode = 'paused';
+        break;
+      }
+      case 'starvation-start':
+      case 'starvation-replay':
+      case 'starvation-restart': {
+        if (simulationMode !== 'manual') throw new RangeError('The starvation demo requires Manual Demo Mode.');
+        if (body.action !== 'starvation-start' && !presentation) throw new RangeError('Start the guided demo first.');
+        const example = body.action === 'starvation-start' ? body.example ?? 'weight' : presentation.example;
+        const variant = body.action === 'starvation-restart' ? presentation.variant : body.variant ?? 'original';
+        const next = new StarvationDemo(example, variant);
+        presentation = next;
+        presentationRun++;
+        simulation = next.simulation;
+        scenario = null;
+        scenarioInfo = null;
+        manualScenario = 'custom';
+        horizon = next.input.horizon;
+        guided = null;
+        manualId = 0;
+        mode = 'paused';
+        break;
+      }
+      case 'starvation-next':
+        if (!presentation) throw new RangeError('Start the guided demo first.');
+        presentation.next();
+        mode = 'paused';
+        break;
+      case 'starvation-play':
+        if (!presentation) throw new RangeError('Start the guided demo first.');
+        presentation.play();
+        mode = 'running';
+        break;
+      case 'starvation-exit':
+        if (!presentation) throw new RangeError('No guided starvation demo is active.');
+        reset({ simulationMode: 'manual', manualScenario: 'custom' });
+        break;
       case 'start':
       case 'resume': {
         const requiredMode = body.action === 'start' ? 'ready' : 'paused';
@@ -208,6 +275,21 @@ function createServer() {
           return json(res, 415, { error: 'Use application/json.' });
         }
         return json(res, 200, command(await readJson(req)));
+      }
+      if (req.method === 'GET' &&
+          ['/api/aging-experiments', '/api/aging-experiments/summary.csv', '/api/aging-experiments/runs.csv'].includes(route)) {
+        agingExperiments ??= runAgingExperiments();
+        if (route === '/api/aging-experiments') {
+          const { summary, runs, firstSeed, aging } = agingExperiments;
+          return json(res, 200, { summary, runs, firstSeed, aging, scenarios: SCENARIOS,
+            strategies: AGING_VARIANTS, metrics: AGING_METRICS });
+        }
+        const summaryFile = route.endsWith('/summary.csv');
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="aging-comparison-${summaryFile ? 'summary' : 'runs'}.csv"`
+        });
+        return res.end(toCSV(summaryFile ? agingExperiments.summary : agingExperiments.detail));
       }
       if (req.method === 'GET' &&
           ['/api/experiments', '/api/experiments/summary.csv', '/api/experiments/runs.csv'].includes(route)) {
