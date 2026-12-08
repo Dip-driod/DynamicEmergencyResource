@@ -1,0 +1,14 @@
+{
+  "name": "emergency-resource-coordination",
+  "version": "1.0.0",
+  "description": "Emergency resource coordination simulation and reproducible experiments",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test simulation/test-*.js test/*.test.js",
+    "experiment": "node simulation/experiments.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

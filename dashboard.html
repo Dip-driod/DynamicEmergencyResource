@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Emergency Resource Coordination | Guwahati Simulation</title>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/vendor/leaflet/leaflet.js" defer></script>
+  <script src="/dispatch-map.js" defer></script>
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <div>
+        <p class="location">Guwahati, Assam · Research simulation</p>
+        <h1>Emergency Dispatch</h1>
+      </div>
+      <nav aria-label="Sections">
+        <a href="#dispatch">Dispatch console</a>
+        <a id="comparisonLink" href="#evaluation" hidden>Strategy comparison</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container" id="dispatch">
+    <section class="panel mode-picker" aria-labelledby="modeHeading">
+      <div>
+        <h2 id="modeHeading">Simulation mode</h2>
+        <p class="muted" id="modeHelp">Manual mode starts with three ambulances and no calls. Changing mode starts a fresh run.</p>
+      </div>
+      <div class="toolbar" role="group" aria-labelledby="modeHeading">
+        <button id="manualMode" type="button" aria-pressed="true" disabled>Manual Demo Mode</button>
+        <button id="automaticMode" type="button" aria-pressed="false" disabled>Automatic Simulation Mode</button>
+      </div>
+    </section>
+    <section class="panel guide" id="guidedPanel">
+      <div>
+        <h2>Guided reallocation demo</h2>
+        <p id="guideStatus" class="muted" role="status">Start a fresh example with three busy ambulances. Watch a critical call arrive and the map pause at the diversion.</p>
+        <a id="guideDecisionLink" href="#decisions" hidden>See the cost calculation</a>
+      </div>
+      <button id="guidedDemoBtn" type="button" class="primary" disabled>Run guided demo</button>
+    </section>
+    <div class="section-heading">
+      <div><h2>Dispatch console</h2><p id="activeRun">Connecting to the simulation backend…</p></div>
+      <div class="clock"><span id="mode">Connecting</span><strong id="clock">—</strong></div>
+    </div>
+    <div id="notice" role="status"></div>
+    <div class="console-grid">
+      <section class="panel map-panel">
+        <div class="panel-heading">
+          <div><h2>Dispatch map</h2><p>Guwahati-centered · pan and zoom to any valid location</p></div>
+          <div class="toolbar map-actions" role="group" aria-label="Map controls">
+            <button id="centerFleetBtn" type="button">Center fleet</button>
+            <button id="fitMarkersBtn" type="button">Fit all markers</button>
+            <button id="fullscreenMapBtn" type="button" aria-label="View map fullscreen">Fullscreen</button>
+          </div>
+        </div>
+        <div id="map" aria-label="Map of simulated incidents and ambulances"></div>
+        <div class="map-footer">
+          <div class="legend" aria-label="Incident priorities">
+            <span class="ambulance-key">Ambulance</span><span class="selected-key">Selected location</span>
+            <span class="critical">Critical</span><span class="high">High</span>
+            <span class="medium">Medium</span><span class="low">Low</span>
+          </div>
+          <p id="mapStatus">Click the map to set an incident location.</p>
+        </div>
+      </section>
+      <section class="panel controls">
+        <h2>Simulation controls</h2>
+        <div class="toolbar">
+          <button id="runSimulationBtn" class="primary" disabled>Start</button>
+          <button id="pauseSimulationBtn" disabled>Pause</button>
+          <button id="resumeSimulationBtn" disabled>Resume</button>
+        </div>
+        <form id="settingsForm">
+          <div class="form-grid">
+            <label id="scenarioSetting" hidden>Scenario<select id="scenario"></select></label>
+            <label>Allocation strategy<select id="strategy"></select></label>
+            <label>Ambulance speed (km/h)<input id="averageSpeed" type="number" min="5" max="120" step="any" required></label>
+            <label>Switching penalty<input id="switchingPenalty" type="number" min="0" max="1000" step="any" required></label>
+          </div>
+          <button id="resetSimulationBtn" type="submit">Reset and apply settings</button>
+        </form>
+        <label class="playback">Playback speed
+          <select id="playback" disabled>
+            <option value="0.5">0.5×</option><option value="1">1×</option><option value="3">3×</option>
+            <option value="10">10×</option><option value="30">30×</option>
+          </select>
+        </label>
+        <form id="incidentForm" class="divided">
+          <h3>Report an incident</h3>
+          <div class="form-grid two-column">
+            <label>Priority<select id="priority"><option>LOW</option><option>MEDIUM</option><option>HIGH</option><option selected>CRITICAL</option></select></label>
+            <label>Service (min)<input id="serviceDuration" type="number" min="1" max="60" step="any" value="8" required></label>
+            <label>Latitude<input id="latitude" type="number" step="any" required></label>
+            <label>Longitude<input id="longitude" type="number" step="any" required></label>
+          </div>
+          <button id="addIncidentBtn" class="primary" type="submit" disabled>Add incident</button>
+        </form>
+      </section>
+    </div>
+    <section class="summary-grid" aria-label="Simulation counts">
+      <div class="card"><h3>Available ambulances</h3><p id="availableAmbulances">—</p></div>
+      <div class="card"><h3>Occupied ambulances</h3><p id="busyAmbulances">—</p></div>
+      <div class="card"><h3>Pending incidents</h3><p id="unassignedIncidents">—</p></div>
+      <div class="card"><h3>Completed incidents</h3><p id="completedIncidents">—</p></div>
+    </section>
+    <div class="operations-grid">
+      <section class="panel">
+        <h2>Ambulances</h2>
+        <div class="table-wrapper"><table>
+          <thead><tr><th scope="col">Ambulance</th><th scope="col">Status</th><th scope="col">Incident</th><th id="availabilityHeading" scope="col">Availability</th></tr></thead>
+          <tbody id="ambulanceTableBody"></tbody>
+        </table></div>
+      </section>
+      <section class="panel decision-panel" id="decisions">
+        <h2>Dispatch decisions</h2>
+        <div class="allocation-note">
+          <h3>Latest allocation</h3>
+          <p id="allocationExplanation" class="muted">Add an incident to see why an ambulance was chosen.</p>
+        </div>
+        <p id="candidateExplanation" class="muted"></p>
+        <details id="costBreakdown" hidden>
+          <summary>Show allocation and reallocation calculations</summary>
+          <p id="allocationMath" class="muted"></p>
+          <h3>Latest cost reassessment</h3>
+          <dl class="costs">
+            <div><dt>Stay cost</dt><dd id="stayCost">—</dd></div>
+            <div><dt>Switch cost</dt><dd id="switchCost">—</dd></div>
+            <div><dt>Switching penalty</dt><dd id="penalty">—</dd></div>
+          </dl>
+          <p id="decision" class="muted">Waiting for a reassessment.</p>
+          <details id="incidentCostBreakdown">
+            <summary>Show calculation by incident</summary>
+            <p class="muted">Each plan sums priority weight × response time for pending and en-route incidents. The switch adds the penalty once; stay does not. Already in-service calls show their observed response in both plans and are excluded from these totals.</p>
+            <div class="table-wrapper"><table>
+              <thead><tr>
+                <th scope="col">Incident</th><th scope="col">Priority</th><th scope="col">Weight</th>
+                <th scope="col">Stay response (min)</th><th scope="col">Stay weighted delay</th>
+                <th scope="col">Switch response (min)</th><th scope="col">Switch weighted delay</th>
+              </tr></thead>
+              <tbody id="costRows"></tbody>
+            </table></div>
+            <p id="costMath" class="muted"></p>
+          </details>
+        </details>
+      </section>
+      <section class="panel">
+        <h2>Incidents</h2>
+        <div class="table-wrapper tall"><table>
+          <thead><tr><th scope="col">Incident</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Ambulance</th><th scope="col">Response (min)</th></tr></thead>
+          <tbody id="incidentTableBody"></tbody>
+        </table></div>
+      </section>
+      <section class="panel">
+        <h2>Event log</h2>
+        <details>
+          <summary>Show simulation events</summary>
+          <ol id="eventLog" class="log"></ol>
+        </details>
+      </section>
+    </div>
+    <section class="panel evaluation" id="evaluation" hidden>
+      <div class="panel-heading evaluation-heading">
+        <div><h2>Strategy comparison</h2><p id="experimentInfo">Loading matched simulation runs…</p></div>
+        <div class="toolbar exports">
+          <a class="button" href="/api/experiments/summary.csv" download>Summary CSV</a>
+          <a class="button" href="/api/experiments/runs.csv" download>All runs CSV</a>
+        </div>
+      </div>
+      <div class="toolbar filters">
+        <label>Scenario<select id="experimentScenario"></select></label>
+        <label>Chart metric<select id="chartMetric"></select></label>
+      </div>
+      <div id="experimentChart" class="chart" role="list" aria-label="Strategy comparison chart"></div>
+      <div class="table-wrapper"><table class="results-table">
+        <thead id="experimentHead"></thead>
+        <tbody id="experimentRows"></tbody>
+      </table></div>
+      <p class="muted">Response means use incidents reached by the cutoff. Weighted delay includes elapsed waiting for incidents still awaiting a response. Reach counts and metric definitions are in the CSV and README.</p>
+    </section>
+  </main>
+</body>
+</html>
