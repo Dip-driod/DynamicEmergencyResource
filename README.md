@@ -19,9 +19,13 @@ npm run experiment -- 50
 npm run experiment:aging
 # Optional: 50 seeds per scenario, aging factor 0.2
 npm run experiment:aging -- 50 0.2
+# One-factor-at-a-time sensitivity, 3-way ablation, and held-out validation
+npm run experiment:sensitivity
+# Optional: custom seed count and start seed (e.g. 2 seeds starting at 1001)
+npm run experiment:sensitivity -- 2 1001
 ```
 
-The original `experiment` command regenerates `experiment-runs.csv` and `experiment-summary.csv`. The separate `experiment:aging` command writes only `aging-comparison-runs.csv` and `aging-comparison-summary.csv`; it never overwrites the original benchmark. Dashboard downloads always use 30 seeds and default experimental settings, independent of console settings. The `PORT` environment variable changes the default port.
+The original `experiment` command regenerates `experiment-runs.csv` and `experiment-summary.csv`. The separate `experiment:aging` command writes only `aging-comparison-runs.csv` and `aging-comparison-summary.csv`; it never overwrites the original benchmark. The `experiment:sensitivity` command writes `sensitivity-runs.csv`, `sensitivity-summary.csv`, `ablation-runs.csv`, `ablation-summary.csv`, `validation-runs.csv`, `validation-summary.csv`, and `experiment-manifest.json` under `results/` without modifying the original benchmark files. Open [http://127.0.0.1:3000/analytics.html](http://127.0.0.1:3000/analytics.html) (or click **Research analytics** in the header) to inspect interactive charts and tables from the precomputed outputs. Dashboard downloads always use 30 seeds and default experimental settings, independent of console settings. The `PORT` environment variable changes the default port.
 
 ## Use the dashboard
 
@@ -287,6 +291,28 @@ Tests and fixtures: `simulation/test-assignments.js`, `test/assignment-map.test.
 Map reference and public tile usage policy are available from [Leaflet](https://leafletjs.com/reference-1.9.4.html) and the [OpenStreetMap Foundation](https://operations.osmfoundation.org/policies/tiles/).
 
 -------------------------------------------------
+
+### Sensitivity analysis, ablation study & research analytics
+
+`simulation/sensitivity-experiments.js` (`npm run experiment:sensitivity`) runs:
+
+1. **One-factor-at-a-time sensitivity sweeps** starting from the safeguarded V2 defaults (`agingEnabled: true, safeguards: true, factor: 0.1, switchingPenalty: 5, maxDisplacements: 2, maxCriticalDelayIncrease: 2, nonCriticalWeightCap: 9, priorityWeights: (10,5,3,1)`):
+   - `agingFactor`: `0, 0.05, 0.1, 0.2, 0.5`
+   - `switchingPenalty`: `0, 5, 10, 15, 20`
+   - `maxDisplacements`: `1, 2, 3, 4` (`unlimited` is excluded because `agingOptions` enforces integer `0..100` without modifying model validation)
+   - `maxCriticalDelayIncrease`: `0, 1, 2, 3, 5`
+   - `nonCriticalWeightCap`: `6, 7, 8, 9`
+   - `priorityWeights`: `(10,5,3,1), (10,6,4,2), (10,4,2,1), (10,7,4,1)` (weighted delay is always scored with fixed reference weights `(10,5,3,1)`)
+   - Deduplicating the 6 shared default references across 27 sweep entries produces **22 unique configurations × 4 scenarios × 30 seeds = 2,640 executed runs** and **108 summary rows**.
+2. **Paired three-way ablation** (`original`, `aging_only` with `safeguards: false`, and `aging_safeguards`) across seeds `1001–1030` (**360 paired runs**, **12 summary rows**), matching `aging-comparison-runs.csv` on the shared `original` and `aging_safeguards` variants while adding 120 new `aging_only` runs.
+3. **Held-out validation** on unused seeds `2001–2030` (**240 runs**, **8 summary rows**) comparing the safeguarded default against the top single-factor training candidate (`agingFactor = 0`).
+
+**Key empirical trade-offs (seeds 1001–1030, 90-minute horizon):**
+- **Ablation (`high` demand):** `aging_only` doubles voluntary reallocations (`3.23 → 6.43`), drops critical coverage from `119/119` to `114/119`, and worsens critical response (`19.30 → 23.05 min`). Adding safeguards (`aging_safeguards`) improves critical response (`15.70 min`) and reduces fixed-weight delay (`4,894.00 → 4,796.31`), yet still leaves 2 critical calls unreached (`117/119`) and reaches fewer total calls (`289/840` vs `302/840`).
+- **Efficiency vs fairness (`agingFactor` in `high` demand):** raising `α` from `0` to `0.5` increases low-priority reach (`0/192 → 15/192`) while monotonically worsening fixed-weight delay (`4,749.90 → 4,899.85`) and mean reached response (`26.18 → 28.31 min`).
+- **Held-out validation (seeds 2001–2030):** `agingFactor = 0` did not uniformly retain its training-set advantage (`+1.20%` mean weighted-delay reduction on `1001–1030`), performing slightly worse in `normal` (`393.25` vs `393.18`) and `breakdown` (`468.23` vs `464.67`) and reducing high-demand low-priority reach (`2/203` vs `5/203`). Single-factor sweeps do not capture multi-parameter interactions.
+
+The separate **Research Analytics** page (`/analytics.html`) loads these precomputed CSVs and manifest read-only via `/api/analytics` and `/api/analytics/download/<file>` without blocking live simulations.
 
 ## Research Roadmap and Future Work
 
