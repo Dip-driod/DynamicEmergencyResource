@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Research Analytics | Dynamic Emergency Resource Coordination</title>
+  <link rel="stylesheet" href="/analytics.css">
+  <script src="/analytics.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <div>
+        <p class="location">Guwahati, Assam · Silicon Squad · Research evaluation</p>
+        <h1>Research Analytics</h1>
+      </div>
+      <nav aria-label="Navigation">
+        <a class="nav-pill" href="/">Back to Simulation</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="panel" aria-label="Analytics sections and filters">
+      <div class="controls-bar">
+        <div class="tabs" role="tablist" aria-label="Experiment views">
+          <button id="tabBaseline" class="tab-btn" type="button" role="tab" aria-selected="true" data-tab="baseline">Baseline Comparison</button>
+          <button id="tabAblation" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="ablation">Aging &amp; Safeguards</button>
+          <button id="tabSensitivity" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="sensitivity">Sensitivity Analysis</button>
+          <button id="tabValidation" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="validation">Held-out Validation</button>
+        </div>
+        <div class="exports" id="downloadLinks">
+          <a id="downloadSummary" class="button" href="/api/analytics/download/experiment-summary.csv" download>Summary CSV</a>
+          <a id="downloadRuns" class="button" href="/api/analytics/download/experiment-runs.csv" download>All runs CSV</a>
+          <a id="downloadManifest" class="button" href="/api/analytics/download/experiment-manifest.json" download>Manifest JSON</a>
+        </div>
+      </div>
+
+      <div class="controls-bar" style="margin-top: 14px;">
+        <div class="filter-group">
+          <label>Scenario
+            <select id="scenarioSelect"></select>
+          </label>
+          <label>Metric
+            <select id="metricSelect"></select>
+          </label>
+          <label id="parameterFilter" hidden>Parameter sweep
+            <select id="parameterSelect"></select>
+          </label>
+          <label id="variabilityFilter" hidden>Variability display
+            <select id="variabilitySelect">
+              <option value="sd">Mean ± 1 SD</option>
+              <option value="iqr">Median &amp; IQR (Q25–Q75)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Experiment summary metadata">
+      <article class="kpi-card">
+        <h3>Runs in view</h3>
+        <p id="kpiRuns">—</p>
+        <small id="kpiRunsSub">Loading dataset…</small>
+      </article>
+      <article class="kpi-card">
+        <h3>Seeds</h3>
+        <p id="kpiSeeds">—</p>
+        <small id="kpiSeedsSub">Paired deterministic inputs</small>
+      </article>
+      <article class="kpi-card">
+        <h3>Scenario &amp; horizon</h3>
+        <p id="kpiScenario">—</p>
+        <small id="kpiScenarioSub">—</small>
+      </article>
+      <article class="kpi-card">
+        <h3>Reference / Default</h3>
+        <p id="kpiReference">—</p>
+        <small id="kpiReferenceSub">Evaluation weights: (10, 5, 3, 1)</small>
+      </article>
+    </section>
+
+    <div id="emptyStateContainer" hidden></div>
+
+    <div id="analyticsContent">
+      <div id="calloutContainer"></div>
+
+      <section id="chartsGrid" class="charts-grid" aria-label="Analytical charts">
+        <article class="panel" id="mainChartPanel">
+          <div class="panel-heading">
+            <div>
+              <h2 id="mainChartTitle">Primary chart</h2>
+              <p id="mainChartSubtitle" class="muted"></p>
+            </div>
+          </div>
+          <div id="mainChartHost" class="chart-host"></div>
+          <div id="mainChartLegend" class="chart-legend"></div>
+        </article>
+
+        <article class="panel" id="secondaryChartPanel">
+          <div class="panel-heading">
+            <div>
+              <h2 id="secondaryChartTitle">Secondary view</h2>
+              <p id="secondaryChartSubtitle" class="muted"></p>
+            </div>
+          </div>
+          <div id="secondaryChartHost" class="chart-host"></div>
+          <div id="secondaryChartLegend" class="chart-legend"></div>
+        </article>
+      </section>
+
+      <section class="panel" aria-labelledby="tableHeading" style="margin-top: 16px;">
+        <div class="panel-heading">
+          <div>
+            <h2 id="tableHeading">Comparison table</h2>
+            <p id="tableSubtitle" class="muted"></p>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead id="analyticsTableHead"></thead>
+            <tbody id="analyticsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" aria-labelledby="definitionsHeading">
+      <h2 id="definitionsHeading">Metric definitions, conventions &amp; limitations</h2>
+      <dl class="definitions-grid">
+        <div>
+          <dt>Fixed-weight delay (weightedDelay)</dt>
+          <dd>Sum over all reported calls of <code>reference_weight × elapsed_wait</code> up to first crew arrival or the 90-minute cutoff, always evaluated with reference weights <strong>(10, 5, 3, 1)</strong> even when dispatch uses modified priority weights. Switching penalty is excluded.</dd>
+        </div>
+        <div>
+          <dt>Reached-only response metrics</dt>
+          <dd><code>averageResponseMinutes</code>, <code>criticalResponseMinutes</code>, <code>lowResponseMinutes</code>, and <code>maxReachedResponseMinutes</code> average/max only over calls reached by minute 90. Missing categories remain blank/<code>—</code>, never 0. Always read alongside coverage denominators.</dd>
+        </div>
+        <div>
+          <dt>Horizon-censored maximum wait</dt>
+          <dd><code>maxWaitingMinutes</code> is the mean per-run maximum wait across both reached and unreached calls at cutoff; <code>overallMaxWaitingMinutes</code> is the single largest wait observed across all 30 runs. Distinct from <code>maxReachedResponseMinutes</code>.</dd>
+        </div>
+        <div>
+          <dt>Voluntary diversions vs forced breakdowns</dt>
+          <dd>The per-incident limit (<code>maxDisplacements</code>, default 2) caps voluntary en-route diversions away from an incident. Forced displacements from ambulance breakdowns and transfers to free units are tracked separately.</dd>
+        </div>
+        <div>
+          <dt>Unassigned vs not reached at cutoff</dt>
+          <dd><code>unassigned</code> counts calls still <code>PENDING</code> at minute 90; <code>notReached</code> counts both pending and still <code>EN_ROUTE</code> calls. High demand reduces fleet from 3 to 2 units and raises volume from 10 to 28 calls.</dd>
+        </div>
+        <div>
+          <dt>Synthetic model limitations</dt>
+          <dd>Uses synthetic Guwahati bounding-box coordinates, straight-line Haversine travel at 35 km/h, 6–15 min service intervals, and a 90-minute cutoff. Cannot establish indefinite starvation or clinical validity; single-factor sweeps omit parameter interactions.</dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>
