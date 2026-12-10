@@ -1,4 +1,4 @@
-const { getPriorityWeight } = require('./reallocation');
+const { PRIORITY_WEIGHTS, getPriorityWeight } = require('./reallocation');
 
 const DEFAULT_AGING = Object.freeze({
   enabled: false,
@@ -24,8 +24,8 @@ function agingOptions(options = {}) {
   return Object.freeze(config);
 }
 
-function schedulingWeight(incident, now, config = DEFAULT_AGING) {
-  const baseWeight = getPriorityWeight(incident.priority);
+function schedulingWeight(incident, now, config = DEFAULT_AGING, priorityWeights = PRIORITY_WEIGHTS) {
+  const baseWeight = getPriorityWeight(incident.priority, priorityWeights);
   // Waiting ends at first patient contact, not at assignment or reassignment.
   const waitingMinutes = Math.max(0, (incident.responseAt ?? now) - incident.arrivalTime);
   const rawWeight = baseWeight + (config.enabled ? config.factor * waitingMinutes : 0);
@@ -35,9 +35,9 @@ function schedulingWeight(incident, now, config = DEFAULT_AGING) {
     rawWeight, effectiveWeight, capped: effectiveWeight < rawWeight };
 }
 
-function compareAgedIncidents(a, b, weights) {
+function compareAgedIncidents(a, b, weights, priorityWeights = PRIORITY_WEIGHTS) {
   return weights.get(b.id).effectiveWeight - weights.get(a.id).effectiveWeight ||
-    getPriorityWeight(b.priority) - getPriorityWeight(a.priority) ||
+    getPriorityWeight(b.priority, priorityWeights) - getPriorityWeight(a.priority, priorityWeights) ||
     a.arrivalTime - b.arrivalTime;
 }
 

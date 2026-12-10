@@ -1,0 +1,199 @@
+{
+  "generatedAt": "2026-12-10T18:30:28.102Z",
+  "nodeVersion": "v20.19.2",
+  "platform": "win32 x64",
+  "cpuModel": "13th Gen Intel(R) Core(TM) i3-1305U",
+  "horizonMinutes": 90,
+  "averageSpeedKmh": 35,
+  "referencePriorityWeights": {
+    "CRITICAL": 10,
+    "HIGH": 5,
+    "MEDIUM": 3,
+    "LOW": 1
+  },
+  "baselineDefaults": {
+    "agingEnabled": true,
+    "safeguards": true,
+    "agingFactor": 0.1,
+    "switchingPenalty": 5,
+    "maxDisplacements": 2,
+    "maxCriticalDelayIncrease": 2,
+    "nonCriticalWeightCap": 9,
+    "priorityWeights": "(10,5,3,1)"
+  },
+  "seedRanges": {
+    "sensitivity": {
+      "startSeed": 1001,
+      "runs": 30,
+      "endSeed": 1030
+    },
+    "ablation": {
+      "startSeed": 1001,
+      "runs": 30,
+      "endSeed": 1030
+    },
+    "validation": {
+      "startSeed": 2001,
+      "runs": 30,
+      "endSeed": 2030
+    }
+  },
+  "counts": {
+    "sensitivitySweepEntries": 27,
+    "sensitivityUniqueConfigs": 22,
+    "sensitivityExecutedRuns": 2640,
+    "sensitivitySummaryRows": 108,
+    "ablationExecutedRuns": 360,
+    "ablationNewRuns": 120,
+    "ablationMatchedBaselineRuns": 240,
+    "ablationSummaryRows": 12,
+    "validationExecutedRuns": 240,
+    "validationSummaryRows": 8
+  },
+  "deduplicationNote": "Six parameter sweeps define 27 parameter-setting entries (including 6 references to the shared safeguarded default). Deduplicating the shared default yields 22 unique configurations × 4 scenarios × 30 seeds = 2640 executed runs, while summary retains all 108 sweep-scenario rows with baseline references.",
+  "sweeps": [
+    {
+      "parameter": "agingFactor",
+      "label": "Aging factor (α)",
+      "unit": "weight/min",
+      "kind": "numeric",
+      "defaultValue": 0.1,
+      "values": [
+        0,
+        0.05,
+        0.1,
+        0.2,
+        0.5
+      ],
+      "excluded": []
+    },
+    {
+      "parameter": "switchingPenalty",
+      "label": "Switching penalty",
+      "unit": "weighted min",
+      "kind": "numeric",
+      "defaultValue": 5,
+      "values": [
+        0,
+        5,
+        10,
+        15,
+        20
+      ],
+      "excluded": []
+    },
+    {
+      "parameter": "maxDisplacements",
+      "label": "Max voluntary diversions",
+      "unit": "diversions/incident",
+      "kind": "numeric",
+      "defaultValue": 2,
+      "values": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "excluded": [
+        {
+          "value": "unlimited",
+          "reason": "agingOptions enforces integer maxDisplacements in 0..100; unlimited is not explicitly supported without altering model validation."
+        }
+      ]
+    },
+    {
+      "parameter": "maxCriticalDelayIncrease",
+      "label": "Critical delay threshold",
+      "unit": "min",
+      "kind": "numeric",
+      "defaultValue": 2,
+      "values": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ],
+      "excluded": []
+    },
+    {
+      "parameter": "nonCriticalWeightCap",
+      "label": "Non-critical weight cap",
+      "unit": "weight units",
+      "kind": "numeric",
+      "defaultValue": 9,
+      "values": [
+        6,
+        7,
+        8,
+        9
+      ],
+      "excluded": []
+    },
+    {
+      "parameter": "priorityWeights",
+      "label": "Priority weights (C,H,M,L)",
+      "unit": "weight tuple",
+      "kind": "categorical",
+      "defaultValue": "(10,5,3,1)",
+      "values": [
+        "(10,5,3,1)",
+        "(10,6,4,2)",
+        "(10,4,2,1)",
+        "(10,7,4,1)"
+      ],
+      "excluded": []
+    }
+  ],
+  "ablationVariants": [
+    {
+      "variant": "original",
+      "label": "Original DCR (no aging, no extra safeguards)",
+      "reusedFrom": "aging-comparison:dynamic"
+    },
+    {
+      "variant": "aging_only",
+      "label": "Aging Only (extra safeguards & cap disabled)",
+      "reusedFrom": "new"
+    },
+    {
+      "variant": "aging_safeguards",
+      "label": "Aging + Safeguards (default V2)",
+      "reusedFrom": "aging-comparison:dynamic_aging"
+    }
+  ],
+  "validationCandidates": [
+    {
+      "candidateId": "default",
+      "label": "Default Safeguarded Aging",
+      "selectionNote": "Baseline safeguarded defaults."
+    },
+    {
+      "candidateId": "agingFactor_0",
+      "label": "Candidate: agingFactor = 0",
+      "selectionNote": "Selected on training seeds (1001-1030): non-inferior critical coverage across all 4 scenarios and highest mean weighted-delay reduction (1.20%). Single-factor sweep does not explore multi-parameter interactions."
+    }
+  ],
+  "runtimeMs": {
+    "sensitivity": 3704,
+    "ablation": 498,
+    "validation": 414
+  },
+  "metricConventions": {
+    "weightedDelay": "Always evaluated at cutoff using reference medical weights (10, 5, 3, 1), including elapsed waiting time of unreached incidents; switching penalty is excluded.",
+    "reachedOnlyMetrics": "averageResponseMinutes, criticalResponseMinutes, highResponseMinutes, mediumResponseMinutes, lowResponseMinutes, and maxReachedResponseMinutes average/max over incidents with responseAt !== null. Missing categories are stored as null/blank, never zero.",
+    "horizonCensoredWait": "maxWaitingMinutes is the per-run maximum of (responseAt ?? horizon) - arrivalTime across all incidents; overallMaxWaitingMinutes is the single largest wait across all runs in the group.",
+    "diversions": "voluntaryDisplacements counts voluntary en-route diversions away from an incident (per-incident maxDisplacements limit applies here). Forced breakdown displacements are tracked separately.",
+    "cutoffCounts": "unassigned counts PENDING incidents at cutoff; enRouteAtCutoff counts ASSIGNED en-route incidents at cutoff; notReached = unassigned + enRouteAtCutoff.",
+    "pctImprovement": "(baseline - candidate) / baseline * 100 for lower-is-better metrics (null if baseline is 0 or missing)."
+  },
+  "outputs": {
+    "sensitivityRuns": "results/sensitivity-runs.csv",
+    "sensitivitySummary": "results/sensitivity-summary.csv",
+    "ablationRuns": "results/ablation-runs.csv",
+    "ablationSummary": "results/ablation-summary.csv",
+    "validationRuns": "results/validation-runs.csv",
+    "validationSummary": "results/validation-summary.csv",
+    "manifest": "results/experiment-manifest.json"
+  }
+}

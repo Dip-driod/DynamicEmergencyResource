@@ -4,7 +4,7 @@ const {
   allocateResource, assignResource, calculateDistance, findClosestAvailableResource
 } = require('./allocation');
 const { travelMinutes } = require('./response-time');
-const { DEFAULT_SWITCHING_PENALTY } = require('./reallocation');
+const { PRIORITY_WEIGHTS, DEFAULT_SWITCHING_PENALTY, priorityWeightsOptions } = require('./reallocation');
 const { byArrival, planReallocation } = require('./dispatch-plan');
 const { agingOptions, schedulingWeight, compareAgedIncidents } = require('./aging');
 
@@ -19,7 +19,8 @@ const DEFAULT_AVERAGE_SPEED = 35;
 class Simulation {
   constructor({
     resources, events = [], strategy = 'dynamic', averageSpeed = DEFAULT_AVERAGE_SPEED,
-    switchingPenalty = DEFAULT_SWITCHING_PENALTY, forecastMinutes = 120, logEvents = true, aging = {}
+    switchingPenalty = DEFAULT_SWITCHING_PENALTY, forecastMinutes = 120, logEvents = true, aging = {},
+    priorityWeights = PRIORITY_WEIGHTS
   }) {
     if (!Object.hasOwn(STRATEGIES, strategy)) throw new RangeError('Unknown strategy.');
     if (new Set(resources.map(resource => resource.id)).size !== resources.length) {
@@ -37,6 +38,7 @@ class Simulation {
     this.clock = 0;
     this.strategy = strategy;
     this.aging = agingOptions(aging);
+    this.priorityWeights = priorityWeightsOptions(priorityWeights);
     if (this.aging.enabled && strategy !== 'dynamic') {
       throw new RangeError('Starvation mitigation requires the dynamic strategy.');
     }
@@ -92,7 +94,7 @@ class Simulation {
       incidentId: incident.id, resourceId: resource.id, priority: incident.priority,
       estimatedMinutes: eta, distanceKm: allocation.distance, averageSpeed: this.averageSpeed,
       strategy: this.strategy, reassigned,
-      ...(this.aging.enabled ? { scheduling: schedulingWeight(incident, this.clock, this.aging) } : {})
+      ...(this.aging.enabled ? { scheduling: schedulingWeight(incident, this.clock, this.aging, this.priorityWeights) } : {})
     });
   }
 
@@ -107,9 +109,9 @@ class Simulation {
 
   nextAllocation() {
     if (this.aging.enabled) {
-      const weights = new Map(this.incidents.map(i => [i.id, schedulingWeight(i, this.clock, this.aging)]));
+      const weights = new Map(this.incidents.map(i => [i.id, schedulingWeight(i, this.clock, this.aging, this.priorityWeights)]));
       const incident = this.incidents.filter(i => i.status === 'PENDING')
-        .sort((a, b) => compareAgedIncidents(a, b, weights))[0];
+        .sort((a, b) => compareAgedIncidents(a, b, weights, this.priorityWeights))[0];
       const resource = incident && findClosestAvailableResource(incident, this.resources);
       return resource ? assignResource(incident, resource) : null;
     }

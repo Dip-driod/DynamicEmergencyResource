@@ -10,6 +10,7 @@ const {
 } = require('./simulation/scenarios');
 const { runExperiments, toCSV, METRICS } = require('./simulation/experiments');
 const { runAgingExperiments, AGING_VARIANTS, AGING_METRICS } = require('./simulation/aging-experiments');
+const { ABLATION_VARIANTS, SENSITIVITY_SWEEPS } = require('./simulation/sensitivity-experiments');
 const { StarvationDemo } = require('./simulation/starvation-demo');
 
 const ASSETS = {
@@ -17,6 +18,10 @@ const ASSETS = {
   '/dashboard.js': ['dashboard.js', 'text/javascript; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
   '/dispatch-map.js': ['dispatch-map.js', 'text/javascript; charset=utf-8'],
+  '/analytics': ['analytics.html', 'text/html; charset=utf-8'],
+  '/analytics.html': ['analytics.html', 'text/html; charset=utf-8'],
+  '/analytics.js': ['analytics.js', 'text/javascript; charset=utf-8'],
+  '/analytics.css': ['analytics.css', 'text/css; charset=utf-8'],
   '/vendor/leaflet/leaflet.js': ['vendor/leaflet/leaflet.js', 'text/javascript; charset=utf-8'],
   '/vendor/leaflet/leaflet.css': ['vendor/leaflet/leaflet.css', 'text/css; charset=utf-8'],
   '/vendor/leaflet/LICENSE.txt': ['vendor/leaflet/LICENSE.txt', 'text/plain; charset=utf-8'],
@@ -27,6 +32,83 @@ const ASSETS = {
 };
 const DEMO_SEED = 1001;
 const TICK_MS = 100;
+const ANALYTICS_DOWNLOADS = Object.freeze({
+  'experiment-summary.csv': 'text/csv; charset=utf-8',
+  'experiment-runs.csv': 'text/csv; charset=utf-8',
+  'aging-comparison-summary.csv': 'text/csv; charset=utf-8',
+  'aging-comparison-runs.csv': 'text/csv; charset=utf-8',
+  'ablation-summary.csv': 'text/csv; charset=utf-8',
+  'ablation-runs.csv': 'text/csv; charset=utf-8',
+  'sensitivity-summary.csv': 'text/csv; charset=utf-8',
+  'sensitivity-runs.csv': 'text/csv; charset=utf-8',
+  'validation-summary.csv': 'text/csv; charset=utf-8',
+  'validation-runs.csv': 'text/csv; charset=utf-8',
+  'experiment-manifest.json': 'application/json; charset=utf-8'
+});
+
+function parseCsvCell(raw) {
+  if (raw === '') return null;
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  const num = Number(raw);
+  return Number.isFinite(num) && raw.trim() !== '' ? num : raw;
+}
+
+function parseCSV(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      if (row.length || field !== '') {
+        row.push(field);
+        rows.push(row);
+      }
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (row.length || field !== '') {
+    row.push(field);
+    rows.push(row);
+  }
+  if (!rows.length) return [];
+  const [header, ...body] = rows;
+  return body.map(r => Object.fromEntries(header.map((col, idx) => [col, parseCsvCell(r[idx] ?? '')])));
+}
+
+function loadCsvDataset(resultsDir, filename, command) {
+  const filePath = path.join(resultsDir, filename);
+  if (!fs.existsSync(filePath)) {
+    return { available: false, file: filename, command, rows: [] };
+  }
+  return { available: true, file: filename, command, rows: parseCSV(fs.readFileSync(filePath, 'utf8')) };
+}
+
+function loadJsonFile(resultsDir, filename) {
+  const filePath = path.join(resultsDir, filename);
+  if (!fs.existsSync(filePath)) return null;
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
 
 function json(res, status, value) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -52,7 +134,7 @@ function checkNumber(value, min, max, label) {
   }
 }
 
-function createServer() {
+function createServer({ resultsDir = path.join(__dirname, 'results') } = {}) {
   const scenarioDetails = Object.fromEntries(Object.keys(SCENARIOS).map(name => {
     const config = createScenario(name, DEMO_SEED);
     return [name, {
@@ -304,6 +386,48 @@ function createServer() {
           'Content-Disposition': `attachment; filename="experiment-${summaryFile ? 'summary' : 'runs'}.csv"`
         });
         return res.end(toCSV(summaryFile ? experiments.summary : experiments.detail));
+      }
+      if (req.method === 'GET' && route === '/api/analytics') {
+        const baseline = loadCsvDataset(resultsDir, 'experiment-summary.csv', 'npm run experiment');
+        const ablation = loadCsvDataset(resultsDir, 'ablation-summary.csv', 'npm run experiment:sensitivity');
+        const sensitivity = loadCsvDataset(resultsDir, 'sensitivity-summary.csv', 'npm run experiment:sensitivity');
+        const validation = loadCsvDataset(resultsDir, 'validation-summary.csv', 'npm run experiment:sensitivity');
+        const manifest = loadJsonFile(resultsDir, 'experiment-manifest.json');
+        return json(res, 200, {
+          scenarios: SCENARIOS,
+          scenarioDescriptions: SCENARIO_DESCRIPTIONS,
+          strategies: STRATEGIES,
+          ablationVariants: Object.fromEntries(Object.entries(ABLATION_VARIANTS).map(([k, v]) => [k, v.label])),
+          sweeps: SENSITIVITY_SWEEPS.map(s => ({
+            parameter: s.parameter,
+            label: s.label,
+            unit: s.unit,
+            kind: s.kind,
+            defaultValue: s.defaultValue,
+            excluded: s.excluded
+          })),
+          datasets: { baseline, ablation, sensitivity, validation },
+          manifest,
+          filesAvailable: Object.fromEntries(
+            Object.keys(ANALYTICS_DOWNLOADS).map(name => [name, fs.existsSync(path.join(resultsDir, name))])
+          )
+        });
+      }
+      if (req.method === 'GET' && route.startsWith('/api/analytics/download/')) {
+        const filename = route.slice('/api/analytics/download/'.length);
+        if (!Object.hasOwn(ANALYTICS_DOWNLOADS, filename)) {
+          return json(res, 404, { error: 'Unknown experiment file.' });
+        }
+        const filePath = path.join(resultsDir, filename);
+        if (!fs.existsSync(filePath)) {
+          return json(res, 404, { error: `${filename} has not been generated yet. Run npm run experiment:sensitivity.` });
+        }
+        res.writeHead(200, {
+          'Content-Type': ANALYTICS_DOWNLOADS[filename],
+          'Content-Disposition': `attachment; filename="${filename}"`,
+          'Cache-Control': 'no-store'
+        });
+        return res.end(fs.readFileSync(filePath));
       }
       return json(res, 404, { error: 'Endpoint not found.' });
     } catch (error) {
