@@ -48,7 +48,7 @@ function forecast(simulation, change, weights) {
 
   const queue = incidents.filter(incident =>
     (incident.status === 'PENDING' || incident === displaced) && incident !== change?.target
-  ).sort(weights ? (a, b) => compareAgedIncidents(a, b, weights) : byPriority);
+  ).sort(weights ? (a, b) => compareAgedIncidents(a, b, weights, simulation.priorityWeights) : byPriority);
   for (const incident of queue) {
     // The priority dispatcher works at each release time and chooses the closest
     // unit among those free at that time.
@@ -73,20 +73,20 @@ function forecast(simulation, change, weights) {
 }
 
 function planReallocation(simulation) {
-  const { incidents, resources, switchingPenalty } = simulation;
+  const { incidents, resources, switchingPenalty, priorityWeights } = simulation;
   // Freeze one weight per incident at decision time for BOTH counterfactual plans.
   const weights = simulation.aging.enabled
-    ? new Map(incidents.map(i => [i.id, schedulingWeight(i, simulation.clock, simulation.aging)])) : null;
+    ? new Map(incidents.map(i => [i.id, schedulingWeight(i, simulation.clock, simulation.aging, priorityWeights)])) : null;
   const stay = forecast(simulation, undefined, weights);
   const pending = incidents.filter(incident => incident.status === 'PENDING')
-    .sort(weights ? (a, b) => compareAgedIncidents(a, b, weights) : byPriority);
+    .sort(weights ? (a, b) => compareAgedIncidents(a, b, weights, priorityWeights) : byPriority);
   const enRoute = resources.filter(resource => resource.status === 'EN_ROUTE');
   let best = null;
   let blocked = null;
 
   function consider(change) {
     const switched = forecast(simulation, change, weights);
-    const result = evaluateReallocation(stay, switched, switchingPenalty);
+    const result = evaluateReallocation(stay, switched, switchingPenalty, priorityWeights);
     const protection = reallocationProtection(simulation, change, stay, switched);
     if (protection) {
       if (!blocked || result.switchCost < blocked.switchCost) {
@@ -106,7 +106,7 @@ function planReallocation(simulation) {
     }
   }
   return best ?? blocked ?? {
-    ...evaluateReallocation(stay, stay, switchingPenalty),
+    ...evaluateReallocation(stay, stay, switchingPenalty, priorityWeights),
     forecasts: { stay, switched: null },
     switchCost: null,
     improvement: null,
